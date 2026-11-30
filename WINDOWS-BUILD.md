@@ -143,3 +143,12 @@ Schnellzugriff: Schnelleinstellungs-Kachel **LibreView** (Benachrichtigungsleist
 herunterziehen, Stift, Kachel hineinziehen). Antippen pausiert bzw. setzt fort, mit derselben
 Rueckfrage; Untertitel "Sendet"/"Pausiert". Ohne eingetragene LibreView-Zugangsdaten ist die
 Kachel ausgegraut.
+
+Fuer die LibreView-Sicht im Viewer: Jedes Ueberspringen wird je Sensor an
+`libreview-skips.csv` im Sensorordner angehaengt (`skippedAt,firstTime,lastTime,count`),
+sonst ist nach dem Weiterschieben der Upload-Position nicht mehr zu unterscheiden, was
+gesendet und was uebersprungen wurde. Lesend abrufbar ueber `/x/libreview-state`
+(`#libreview-state-v1`, `#sending=`, `#pending=first,last,count`, dann je Ueberspringen
+`sensorId skippedAt firstTime lastTime count`). Die Werte selbst liefert `/x/history`
+(5-Minuten-Werte, roh, nach Primaersensor gefiltert = was LibreView bekommt). Ueberspringen
+vor dieser Datei und ein nach vorn verschobenes "Anfang aendern" sind dort nicht erfasst.

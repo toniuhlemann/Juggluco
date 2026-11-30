@@ -29,6 +29,9 @@
 #include <ctime>
 #include  <inttypes.h>
 #include <memory>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "sensoren.hpp"
 #include "settings/settings.hpp"
 #include "SensorGlucoseData.hpp"
@@ -612,43 +615,93 @@ return false;
 struct libre3backlog {
 	uint32_t first=0,last=0;
 	int count=0;
+	void add(const libre3backlog &other) {
+		if(!other.count)
+			return;
+		if(!count||other.first<first)
+			first=other.first;
+		if(other.last>last)
+			last=other.last;
+		count+=other.count;
+		}
 	};
 //history positions up to now, including gaps a later backfill may fill
 static int libre3historyend(const SensorGlucoseData *sens) {
 	return std::max<int>(sens->getinfo()->lastHistoricLifeCountReceivedPos+1,sens->getScanendhistory());
+	}
+static bool hasupload3(const SensorGlucoseData *sens) {
+	return sens&&sens->isLibre3()&&!sens->getinfo()->libreviewsendall;
+	}
+//values of one sensor the upload would still send
+static libre3backlog sensorbacklog(SensorGlucoseData *sens) {
+	libre3backlog back;
+	const char *sensname=sens->sensorname()->data();
+	const int end=libre3historyend(sens);
+	for(int iter=sens->getinfo()->libreviewnotsend;iter<end;iter++) {
+		const Glucose *gl=sens->getglucose(iter);
+		if(!gl->valid())
+			continue;
+		const uint32_t tim=gl->gettime();
+		if(!primarysensor::allowedat(sensname,tim)) //never uploaded anyway
+			continue;
+		if(!back.count||tim<back.first)
+			back.first=tim;
+		if(tim>back.last)
+			back.last=tim;
+		++back.count;
+		}
+	return back;
 	}
 static libre3backlog getlibre3backlog() {
 	libre3backlog back;
 	const int lastsensor=sensors->last();
 	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
-		if(!sens||!sens->isLibre3()||sens->getinfo()->libreviewsendall)
-			continue;
-		const char *sensname=sens->sensorname()->data();
-		const int end=libre3historyend(sens);
-		for(int iter=sens->getinfo()->libreviewnotsend;iter<end;iter++) {
-			const Glucose *gl=sens->getglucose(iter);
-			if(!gl->valid())
-				continue;
-			const uint32_t tim=gl->gettime();
-			if(!primarysensor::allowedat(sensname,tim)) //never uploaded anyway
-				continue;
-			if(!back.count||tim<back.first)
-				back.first=tim;
-			if(tim>back.last)
-				back.last=tim;
-			++back.count;
-			}
+		if(hasupload3(sens))
+			back.add(sensorbacklog(sens));
 		}
 	return back;
 	}
+//for /x/libreview-state (watchserver.cpp)
+bool libreviewbacklog(uint32_t &first,uint32_t &last,int &count) {
+	const libre3backlog back=sensors?getlibre3backlog():libre3backlog{};
+	first=back.first;
+	last=back.last;
+	count=back.count;
+	return back.count>0;
+	}
+/* Once the position has moved, nothing tells skipped values from uploaded
+ * ones, so every skip is appended to this file in the sensor directory; the
+ * Viewer's LibreView view leaves these values out. Additive only: a failure
+ * here never stops the skip. */
+extern const char libreviewskipsname[];
+const char libreviewskipsname[]="libreview-skips.csv";
+static void logskip(SensorGlucoseData *sens,const libre3backlog &back,const uint32_t nu) {
+	pathconcat file(sens->getsensordir(),libreviewskipsname);
+	const int fd=open(file.data(),O_APPEND|O_CREAT|O_WRONLY,S_IRUSR|S_IWUSR);
+	if(fd<0)
+		return;
+	struct stat st;
+	if(!fstat(fd,&st)&&st.st_size==0) {
+		static constexpr const char header[]="skippedAt,firstTime,lastTime,count\n";
+		write(fd,header,sizeof(header)-1);
+		}
+	char line[64];
+	const int len=snprintf(line,sizeof(line),"%u,%u,%u,%d\n",nu,back.first,back.last,back.count);
+	if(len>0&&len<(int)sizeof(line))
+		write(fd,line,len);
+	close(fd);
+	}
 static int skiplibre3backlog() {
 	int skipped=0;
+	const uint32_t nu=time(nullptr);
 	const int lastsensor=sensors->last();
 	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
-		if(!sens||!sens->isLibre3()||sens->getinfo()->libreviewsendall)
+		if(!hasupload3(sens))
 			continue;
+		if(const libre3backlog back=sensorbacklog(sens);back.count)
+			logskip(sens,back,nu);
 		auto *info=sens->getinfo();
 		const int end=libre3historyend(sens);
 		if(end>info->libreviewnotsend) {

@@ -2274,6 +2274,60 @@ static bool giveblood(Getopts &opts,std::string_view origin,recdata *outdata) {
    return true;
    }
 
+/* /x/libreview-state: which values LibreView did not get, for the Viewer's
+ * LibreView view. Marker "#libreview-state-v1", then "#sending=1|0" (the
+ * switch "send to LibreView") and "#pending=first,last,count": values the
+ * upload still holds back, e.g. during a pause (0,0,0 when none). Then one
+ * line per skip, from libreview-skips.csv in each sensor directory:
+ * sensorId<TAB>skippedAt<TAB>firstTime<TAB>lastTime<TAB>count; that sensor's
+ * values from firstTime to lastTime never reach LibreView. Skips before this
+ * log existed are unknown. Read only. */
+#ifndef DONT_USE_LIBREVIEW //the command line server has no LibreView upload
+extern bool libreviewbacklog(uint32_t &first,uint32_t &last,int &count);
+extern const char libreviewskipsname[];
+static bool givelibreviewstate(std::string_view origin,recdata *outdata) {
+   if(!sensors)
+      return givenothing(outdata);
+   const uint32_t nu=time(nullptr);
+   constexpr const uint32_t window=120u*24u*60u*60u;
+   std::string body="#libreview-state-v1\n";
+   uint32_t first,last;
+   int count;
+   libreviewbacklog(first,last,count);
+   char line[128];
+   snprintf(line,sizeof(line),"#sending=%d\n#pending=%u,%u,%d\nsensorId\tskippedAt\tfirstTime\tlastTime\tcount\n",settings->data()->sendtolibreview?1:0,first,last,count);
+   body+=line;
+   for(const int ind:sensors->sensorsInPeriod(nu-window,nu)) {
+      SensorGlucoseData *sens=sensors->getSensorData(ind);
+      if(!sens||!sens->isLibre3())
+         continue;
+      pathconcat file(sens->getsensordir(),libreviewskipsname);
+      FILE *fp=fopen(file.data(),"r");
+      if(!fp)
+         continue;
+      const char *serial=sensors->shortsensorname(ind)->data();
+      unsigned skippedat,from,to;
+      int nr;
+      while(fgets(line,sizeof(line),fp)) {
+         if(sscanf(line,"%u,%u,%u,%d",&skippedat,&from,&to,&nr)==4) { //the header line does not parse
+            char out[96];
+            snprintf(out,sizeof(out),"%s\t%u\t%u\t%u\t%d\n",serial,skippedat,from,to,nr);
+            body+=out;
+            }
+         }
+      fclose(fp);
+      }
+   char *buf=outdata->allbuf=new(std::nothrow) char[webheaderreserve+body.size()];
+   if(!buf)
+      return outofmemory(outdata);
+   char *start=buf+webheaderreserve;
+   memcpy(start,body.data(),body.size());
+   constexpr const std::string_view plain=R"(text/plain; charset=utf-8)";
+   mktypeheader(start,start+body.size(),false,outdata,plain,origin);
+   return true;
+   }
+#endif
+
 std::string_view jugglucocommand="x/";
 /*
 #include "reload.h"
@@ -2742,6 +2796,13 @@ static bool jugglucos(const char * const input,int size, std::string_view hostna
         return givel3diag(opts,origin,outdata);
         }
       }
+#ifndef DONT_USE_LIBREVIEW
+    {constexpr const char libreviewstate[]="libreview-state";
+    if(!strarcmp(libreviewstate,input)) {
+        return givelibreviewstate(origin,outdata);
+        }
+      }
+#endif
     {constexpr const char blood[]="blood";
     if(!strarcmp(blood,input)) {
         constexpr const int namesize=sizeof(blood)-1;
