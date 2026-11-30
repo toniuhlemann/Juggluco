@@ -88,7 +88,8 @@ void startlogcat() {
         pathconcat logcatfile(logbasedir,"logcat.txt");
         constexpr const int maxcom=400;
         char command[maxcom];
-        snprintf(command,maxcom,"exec /system/bin/logcat  >> %s",logcatfile.data());
+        //logcat rotates itself: at 50 MB logcat.txt becomes logcat.txt.1, at most two files
+        snprintf(command,maxcom,"exec /system/bin/logcat -f %s -r 51200 -n 1",logcatfile.data());
         logcatpid=process("/system/bin/sh","-c",command);
 //        logcatpid=process("/system/bin/logcat","-f",logcatfile.data());
         LOGGER("logcatpid=%d\n",logcatpid);
@@ -177,6 +178,8 @@ extern "C"  JNIEXPORT void JNICALL fromjava(zeroLogcat)(JNIEnv *env, jclass thiz
 #ifndef NOLOG 
      pathconcat logfile(logbasedir,"logcat.txt");
      truncate(logfile.data(),0);
+     pathconcat rotated(logbasedir,"logcat.txt.1");
+     unlink(rotated.data());
 #endif
      }
 extern "C"  JNIEXPORT jlong JNICALL fromjava(getLogcatfilesize)(JNIEnv *env, jclass thiz) {
@@ -228,10 +231,12 @@ extern "C"  JNIEXPORT jboolean JNICALL fromjava(islogging)(JNIEnv *env, jclass t
 
 #include <sys/stat.h>
 
+extern void removeoldlog();
 extern "C"  JNIEXPORT void JNICALL fromjava(zeroLog)(JNIEnv *env, jclass thiz) {
 #ifndef NOLOG 
     if(const int handle=getlogfile();handle!=-1) 
         ftruncate(handle,0);
+    removeoldlog();
 #endif
      }
 

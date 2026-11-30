@@ -45,8 +45,20 @@ LOGGER("bufaddress: %p: %s",buf,buf);
 
 #ifndef NOTAPP
 #include <android/log.h>
+#include <atomic>
 #define anlog(...)  __android_log_print(ANDROID_LOG_INFO,"logs",__VA_ARGS__)
 
+/* The log grew without limit (about 100 MB a day). Beyond maxlogsize it
+ * becomes trace.old.log, replacing the previous one, and a new trace.log
+ * starts: at most about twice maxlogsize on disk. */
+static constexpr const off_t maxlogsize=100L*1024L*1024L;
+static char logpath[256];
+static bool oldlogpath(char *oldpath,const size_t maxold) {
+	const size_t len=strlen(logpath);
+	if(len<=4||strcmp(logpath+len-4,".log"))
+		return false;
+	return std::snprintf(oldpath,maxold,"%.*s.old.log",(int)(len-4),logpath)<(int)maxold;
+	}
 extern int getlogfile();
 int getlogfile() {
 #pragma  message "basedir" BASEDIR
@@ -59,8 +71,10 @@ extern          pathconcat logfile;
 		if(logbasedir.data()) {
 			
 	//		pathconcat file(logbasedir,LASTDIR ".log");
-			if(logfile.data())
+			if(logfile.data()) {
 				handle=sys_opener( logfile.data(),O_APPEND|O_CREAT|O_WRONLY, S_IRUSR |S_IWUSR);
+				std::snprintf(logpath,sizeof(logpath),"%s",logfile.data());
+				}
 			else
 				return STDERR_FILENO;
 			}
@@ -76,9 +90,11 @@ extern          pathconcat logfile;
 			return STDERR_FILENO;
 		  const char logfile[]= LOGBASE "/" LASTDIR ".log";
          	handle=sys_opener( logfile,O_APPEND|O_CREAT|O_WRONLY, S_IRUSR |S_IWUSR);
+		std::snprintf(logpath,sizeof(logpath),"%s",logfile);
 	 	}
         // int handle=open( logfile,O_APPEND|O_CREAT|O_WRONLY, S_IRUSR |S_IWUSR);
 	 if(handle<0) {
+		  logpath[0]='\0';
 		  return STDERR_FILENO;
 		  }
          if(dup2(handle,STDERR_FILENO)<0) {
@@ -112,6 +128,41 @@ extern          pathconcat logfile;
        sys_write(handle, buf,buflen);
        return handle;
        }
+/* Called after writes; looks at the size once per MB written. dup2 swaps the
+ * new file in under the same descriptor numbers, so writers holding the
+ * handle (and stdout/stderr) continue in the new trace.log. */
+static void logrotate(const int handle) {
+	static std::atomic_flag busy=ATOMIC_FLAG_INIT;
+	if(busy.test_and_set())
+		return;
+	struct stat st;
+	char oldpath[sizeof(logpath)+8];
+	if(logpath[0]&&!fstat(handle,&st)&&st.st_size>maxlogsize&&oldlogpath(oldpath,sizeof(oldpath))&&!rename(logpath,oldpath)) {
+		const int fd=sys_opener(logpath,O_APPEND|O_CREAT|O_WRONLY, S_IRUSR |S_IWUSR);
+		if(fd>=0) {
+			dup2(fd,handle);
+			dup2(fd,STDERR_FILENO);
+			dup2(fd,STDOUT_FILENO);
+			close(fd);
+			}
+		}
+	busy.clear();
+	}
+static void logwritten(const int handle,const size_t len) {
+	static std::atomic<size_t> sincecheck{0};
+	if(handle==STDERR_FILENO)
+		return;
+	if((sincecheck+=len)>=(1u<<20)) {
+		sincecheck=0;
+		logrotate(handle);
+		}
+	}
+//Delete in the log settings: the previous part goes as well
+void removeoldlog() {
+	char oldpath[sizeof(logpath)+8];
+	if(logpath[0]&&oldlogpath(oldpath,sizeof(oldpath)))
+		unlink(oldpath);
+	}
        #endif
 struct logging {   
 thread_local	inline static   bool log=false;
@@ -140,6 +191,9 @@ void logwriter(const char *buf,const int len) {
 			handle=getlogfile();
 	#endif
 	       sys_write(handle,buf,len);
+	#ifndef NOTAPP
+	       logwritten(handle,len);
+	#endif
        	}
 	}
 
@@ -152,7 +206,11 @@ static void logwritev(const struct iovec *iov, int iovcnt) {
 		 if(handle==STDERR_FILENO)
 			handle=getlogfile();
 	#endif
-	       writev(handle,iov,iovcnt);
+	       const ssize_t res=writev(handle,iov,iovcnt);
+	#ifndef NOTAPP
+	       if(res>0)
+		       logwritten(handle,res);
+	#endif
        	}
 	}
 
