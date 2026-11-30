@@ -823,14 +823,15 @@ static boolean configured() {
 /* Resuming after a pause: Juggluco keeps an upload position per sensor, so
    everything the pause held back would be sent now. Asks whether to skip it.
    Returns null when nothing is waiting. Framework AlertDialog, because the
-   quick settings tile has no AppCompat theme. */
+   quick settings tile has no AppCompat theme; its theme is explicit, because
+   on top of the app theme the text was white on a white dialog. */
 static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    final long[] backlog=Natives.libreviewBacklog();
    if(backlog==null)
       return null;
    final var format=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT);
    final String message=context.getString(R.string.libreviewbacklogmessage,(int)backlog[2],format.format(backlog[0]*1000L),format.format(backlog[1]*1000L));
-   return new android.app.AlertDialog.Builder(context).setTitle(R.string.libreviewbacklogtitle).setMessage(message).
+   return new android.app.AlertDialog.Builder(context,android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(R.string.libreviewbacklogtitle).setMessage(message).
       setPositiveButton(R.string.libreviewbacklogskip,(dialog,id)-> {
          Natives.libreviewSkipBacklog();
          enable.run();
