@@ -820,20 +820,83 @@ static boolean configured() {
    final String pass=getlibrepass();
    return email!=null&&email.length()>=3&&pass!=null&&pass.length()>=3;
    }
+/* A pause remembers when it started: a skip covers the time from there, or
+   from an earlier value not sent yet, up to resuming. */
+private static final String pauseprefs="libreviewpause",pausedat="pausedAt";
+static void setpaused(Context context,boolean paused) {
+   final var edit=context.getSharedPreferences(pauseprefs,Context.MODE_PRIVATE).edit();
+   if(paused)
+      edit.putLong(pausedat,System.currentTimeMillis()/1000L);
+   else
+      edit.remove(pausedat);
+   edit.apply();
+   }
+private static long pausedsince(Context context) {
+   return context.getSharedPreferences(pauseprefs,Context.MODE_PRIVATE).getLong(pausedat,0L);
+   }
+private static String clock(long sec) {
+   final long ms=sec*1000L;
+   final String time=DateFormat.getTimeInstance(DateFormat.SHORT).format(ms);
+   if(android.text.format.DateUtils.isToday(ms))
+      return time;
+   return new java.text.SimpleDateFormat("EEE",Locale.getDefault()).format(ms)+" "+time;
+   }
+private static String glucose(long mgdL) {
+   return Applic.unit==1?String.format(Locale.getDefault(),"%.1f",mgdL/Applic.mgdLmult):Long.toString(mgdL);
+   }
+private static final int maxstarts=72; //six hours of 5 minute values
 /* Resuming after a pause: Juggluco keeps an upload position per sensor, so
-   everything the pause held back would be sent now. Asks whether to skip it.
-   Returns null when nothing is waiting. Framework AlertDialog, because the
-   quick settings tile has no AppCompat theme; its theme is explicit, because
-   on top of the app theme the text was white on a white dialog. */
+   everything the pause held back would be sent now. Asks whether to skip a
+   window instead: from the pause, or an earlier value not sent yet, up to now,
+   including values the sensor delivers only later. Returns null when there is
+   nothing to ask. Framework AlertDialog, because the quick settings tile has no
+   AppCompat theme; its theme is explicit, because on top of the app theme the
+   text was white on a white dialog. */
 static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
-   final long[] backlog=Natives.libreviewBacklog();
-   if(backlog==null)
+   final long paused=pausedsince(context);
+   final long[] pending=Natives.libreviewPending();
+   if(paused==0L&&pending==null)
       return null;
-   final var format=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT);
-   final String message=context.getString(R.string.libreviewbacklogmessage,(int)backlog[2],format.format(backlog[0]*1000L),format.format(backlog[1]*1000L));
-   return new android.app.AlertDialog.Builder(context,android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(R.string.libreviewbacklogtitle).setMessage(message).
+   final var labels=new java.util.ArrayList<String>();
+   final var starts=new java.util.ArrayList<Long>();
+   if(paused!=0L) {
+      labels.add(context.getString(R.string.libreviewpausestart,clock(paused)));
+      starts.add(paused);
+      }
+   if(pending!=null) {
+      for(int i=pending.length-2;i>=0&&starts.size()<maxstarts;i-=2) {
+         if(paused!=0L&&pending[i]>=paused)
+            continue;
+         labels.add(clock(pending[i])+"  ·  "+glucose(pending[i+1]));
+         starts.add(pending[i]);
+         }
+      if((paused==0L||pending[0]<paused)&&starts.get(starts.size()-1)!=pending[0]) { //the oldest stays selectable
+         labels.add(clock(pending[0])+"  ·  "+glucose(pending[1]));
+         starts.add(pending[0]);
+         }
+      }
+   final String message=(paused!=0L?context.getString(R.string.libreviewpausedsince,clock(paused)):context.getString(R.string.libreviewpausedunknown))+"\n\n"+context.getString(R.string.libreviewskipexplain);
+   final var builder=new android.app.AlertDialog.Builder(context,android.R.style.Theme_DeviceDefault_Dialog_Alert);
+   final Context themed=builder.getContext();
+   final var spinner=new android.widget.Spinner(themed);
+   final var adapter=new android.widget.ArrayAdapter<String>(themed,android.R.layout.simple_spinner_item,labels);
+   adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+   spinner.setAdapter(adapter);
+   spinner.setSelection(paused!=0L?0:labels.size()-1); //unknown start: everything held back, as before
+   final var label=new android.widget.TextView(themed);
+   label.setText(R.string.libreviewskipfrom);
+   label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,16);
+   final var row=new android.widget.LinearLayout(themed);
+   row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+   row.setGravity(Gravity.CENTER_VERTICAL);
+   final int pad=(int)(20*themed.getResources().getDisplayMetrics().density);
+   row.setPadding(pad,pad/2,pad,0);
+   row.addView(label);
+   row.addView(spinner);
+   return builder.setTitle(R.string.libreviewbacklogtitle).setMessage(message).setView(row).
       setPositiveButton(R.string.libreviewbacklogskip,(dialog,id)-> {
-         Natives.libreviewSkipBacklog();
+         final int chosen=spinner.getSelectedItemPosition();
+         Natives.libreviewSkipFrom(starts.get(chosen>=0?chosen:0));
          enable.run();
          }).
       setNegativeButton(R.string.libreviewbacklogsend,(dialog,id)-> enable.run()).
@@ -978,6 +1041,8 @@ new View[]{russia,clear,help},
          if(!getgegs.test(turnonlibre))
             return;
          Runnable apply=()-> {
+            if(turnonlibre!=usedlibre)
+               setpaused(act,!turnonlibre);
             setuselibreview(turnonlibre);
             act.poponback();
             layout.setVisibility(GONE);

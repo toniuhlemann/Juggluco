@@ -29,6 +29,11 @@
 #include <ctime>
 #include  <inttypes.h>
 #include <memory>
+#include <algorithm>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <vector>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -295,6 +300,49 @@ static int sendallcurrent(uint32_t nu,SensorGlucoseData *sens,char *buf,int *las
 		}
 	return 0;
 	}
+/* A skip covers a time window: from the start the user chose (normally the
+ * moment of pausing) to the moment of resuming. Values in it never go to
+ * LibreView, also when the sensor delivers them only later: Libre 3 history
+ * reaches the phone about 20 minutes after its time. Values before the window
+ * stay queued and are sent. Every skip is a line of libreview-skips.csv in the
+ * sensor directory (skippedAt,firstTime,lastTime,count); the Viewer's LibreView
+ * view leaves the same windows out. */
+extern const char libreviewskipsname[];
+const char libreviewskipsname[]="libreview-skips.csv";
+struct skipwindow {
+	uint32_t from,to;
+	};
+typedef std::vector<skipwindow> skipwindows;
+static std::mutex skipmutex;
+static std::map<std::string,skipwindows> skipcache;
+static skipwindows &cachedwindows(const SensorGlucoseData *sens) { //with skipmutex held
+	const std::string &dir=sens->getsensordir();
+	if(auto found=skipcache.find(dir);found!=skipcache.end())
+		return found->second;
+	skipwindows &wins=skipcache[dir];
+	pathconcat file(dir,libreviewskipsname);
+	if(FILE *fp=fopen(file.data(),"r")) {
+		char line[128];
+		while(fgets(line,sizeof(line),fp)) {
+			unsigned int at,from,to;
+			int count;
+			if(sscanf(line,"%u,%u,%u,%d",&at,&from,&to,&count)==4&&from<=to) //the header does not parse
+				wins.push_back({from,to});
+			}
+		fclose(fp);
+		}
+	return wins;
+	}
+static skipwindows windowsof(const SensorGlucoseData *sens) {
+	std::lock_guard<std::mutex> lock(skipmutex);
+	return cachedwindows(sens);
+	}
+static bool inwindow(const skipwindows &wins,const uint32_t tim) {
+	for(const auto &w:wins)
+		if(tim>=w.from&&tim<=w.to)
+			return true;
+	return false;
+	}
 int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum) { //TODO remember endpos and set notsend=endpos+1
 	const int endpos=sens->getinfo()->lastHistoricLifeCountReceivedPos;
 	const int notsend=sens->getinfo()->libreviewnotsend;
@@ -312,9 +360,12 @@ int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum
 		}
 	const uint32_t settledbefore=primarysensor::lastepochfrom();
 	const char *sensname=sens->sensorname()->data();
+	const skipwindows skipped=windowsof(sens);
 	for(;iter<=endpos;iter++) {
 		const Glucose *gl=sens->getglucose(iter);
 		if(gl->valid()) {
+			if(inwindow(skipped,gl->gettime()))
+				continue; //skipped by the user: consumed without upload
 			//per-value primary routing: LibreView receives one continuous primary
 			//series; values outside this sensor's own tenure (e.g. warm-up of a
 			//parallel sensor) are never uploaded, also not later
@@ -609,9 +660,9 @@ return false;
  * every Libre 3 sensor keeps the position of its next history value to send
  * (libreviewnotsend), so switching on again uploads everything held back,
  * e.g. the values of a sensor that read too low. On resuming, the user can
- * skip that backlog instead. Libre 2 sensors are not handled. Stored glucose,
- * notes, routing epochs and the sensor registration at LibreView stay as they
- * are; "Change start" can move the positions back again. */
+ * skip a time window instead (skipwindow above). Libre 2 sensors are not
+ * handled. Stored glucose, notes, routing epochs and the sensor registration
+ * at LibreView stay as they are. */
 struct libre3backlog {
 	uint32_t first=0,last=0;
 	int count=0;
@@ -632,9 +683,9 @@ static int libre3historyend(const SensorGlucoseData *sens) {
 static bool hasupload3(const SensorGlucoseData *sens) {
 	return sens&&sens->isLibre3()&&!sens->getinfo()->libreviewsendall;
 	}
-//values of one sensor the upload would still send
-static libre3backlog sensorbacklog(SensorGlucoseData *sens) {
-	libre3backlog back;
+//visits the values of one sensor the upload would still send
+template<typename Visit> static void forpending(SensorGlucoseData *sens,Visit visit) {
+	const skipwindows skipped=windowsof(sens);
 	const char *sensname=sens->sensorname()->data();
 	const int end=libre3historyend(sens);
 	for(int iter=sens->getinfo()->libreviewnotsend;iter<end;iter++) {
@@ -642,14 +693,23 @@ static libre3backlog sensorbacklog(SensorGlucoseData *sens) {
 		if(!gl->valid())
 			continue;
 		const uint32_t tim=gl->gettime();
-		if(!primarysensor::allowedat(sensname,tim)) //never uploaded anyway
+		if(!primarysensor::allowedat(sensname,tim)||inwindow(skipped,tim)) //never uploaded anyway
 			continue;
+		visit(tim,gl);
+		}
+	}
+//values of one sensor the upload would still send, within [from,to]
+static libre3backlog sensorbacklog(SensorGlucoseData *sens,const uint32_t from=0,const uint32_t to=UINT32_MAX) {
+	libre3backlog back;
+	forpending(sens,[&back,from,to](const uint32_t tim,const Glucose *) {
+		if(tim<from||tim>to)
+			return;
 		if(!back.count||tim<back.first)
 			back.first=tim;
 		if(tim>back.last)
 			back.last=tim;
 		++back.count;
-		}
+		});
 	return back;
 	}
 static libre3backlog getlibre3backlog() {
@@ -670,13 +730,21 @@ bool libreviewbacklog(uint32_t &first,uint32_t &last,int &count) {
 	count=back.count;
 	return back.count>0;
 	}
-/* Once the position has moved, nothing tells skipped values from uploaded
- * ones, so every skip is appended to this file in the sensor directory; the
- * Viewer's LibreView view leaves these values out. Additive only: a failure
- * here never stops the skip. */
-extern const char libreviewskipsname[];
-const char libreviewskipsname[]="libreview-skips.csv";
-static void logskip(SensorGlucoseData *sens,const libre3backlog &back,const uint32_t nu) {
+//the sensor has or still gets values at or after from
+static bool reaches(SensorGlucoseData *sens,const uint32_t from) {
+	if(const int polls=sens->pollcount();polls>0&&sens->beginpolls()[polls-1].gettime()>=from)
+		return true;
+	for(int iter=libre3historyend(sens)-1,stop=std::max(0,iter-12);iter>=stop;iter--) {
+		const Glucose *gl=sens->getglucose(iter);
+		if(gl->valid())
+			return gl->gettime()>=from;
+		}
+	return false;
+	}
+//Additive only: a failure to write the file never stops the skip.
+static void logskip(SensorGlucoseData *sens,const uint32_t nu,const uint32_t from,const int count) {
+	std::lock_guard<std::mutex> lock(skipmutex);
+	cachedwindows(sens).push_back({from,nu});
 	pathconcat file(sens->getsensordir(),libreviewskipsname);
 	const int fd=open(file.data(),O_APPEND|O_CREAT|O_WRONLY,S_IRUSR|S_IWUSR);
 	if(fd<0)
@@ -687,51 +755,65 @@ static void logskip(SensorGlucoseData *sens,const libre3backlog &back,const uint
 		write(fd,header,sizeof(header)-1);
 		}
 	char line[64];
-	const int len=snprintf(line,sizeof(line),"%u,%u,%u,%d\n",nu,back.first,back.last,back.count);
+	const int len=snprintf(line,sizeof(line),"%u,%u,%u,%d\n",nu,from,nu,count);
 	if(len>0&&len<(int)sizeof(line))
 		write(fd,line,len);
 	close(fd);
 	}
-static int skiplibre3backlog() {
-	int skipped=0;
+//skips the window [from,now] of every Libre 3 sensor that has or gets values in it
+static int skiplibre3window(uint32_t from) {
 	const uint32_t nu=time(nullptr);
+	if(from>nu)
+		from=nu;
+	int known=0;
 	const int lastsensor=sensors->last();
 	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
-		if(!hasupload3(sens))
+		if(!hasupload3(sens)||!reaches(sens,from))
 			continue;
-		if(const libre3backlog back=sensorbacklog(sens);back.count)
-			logskip(sens,back,nu);
+		const int count=sensorbacklog(sens,from,nu).count; //known now, later ones are skipped as well
+		logskip(sens,nu,from,count);
+		known+=count;
 		auto *info=sens->getinfo();
-		const int end=libre3historyend(sens);
-		if(end>info->libreviewnotsend) {
-			skipped+=end-info->libreviewnotsend;
-			info->libreviewnotsend=end; //consumed without upload
-			}
-		const int polls=sens->pollcount(); //the current value waiting to be sent goes as well
+		const int polls=sens->pollcount(); //the current value from the pause goes as well
 		if(polls>info->libreviewScan)
 			info->libreviewScan=polls;
 		}
-	LIBRELOGGER("skiplibre3backlog skipped %d history positions\n",skipped);
-	return skipped;
+	LIBRELOGGER("skiplibre3window %u-%u: %d values known now\n",from,nu,known);
+	return known;
 	}
 #include "fromjava.h"
-//{first,last,count} of the Libre 3 history values LibreView has not received yet; null if none
-extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewBacklog)(JNIEnv *env, jclass cl) {
+//history values LibreView has not received yet, {time,mg/dL,...} in time order; null if none
+extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewPending)(JNIEnv *env, jclass cl) {
 	if(!sensors)
 		return nullptr;
-	const libre3backlog back=getlibre3backlog();
-	if(!back.count)
+	std::vector<std::pair<uint32_t,int>> values;
+	const int lastsensor=sensors->last();
+	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
+		SensorGlucoseData *sens=sensors->getSensorData(i);
+		if(hasupload3(sens))
+			forpending(sens,[&values](const uint32_t tim,const Glucose *gl) {
+				values.emplace_back(tim,(int)gl->getmgdL());
+				});
+		}
+	if(values.empty())
 		return nullptr;
-	const jlong uit[3]={back.first,back.last,back.count};
-	jlongArray juit=env->NewLongArray(3);
-	env->SetLongArrayRegion(juit,0,3,uit);
+	std::sort(values.begin(),values.end());
+	std::vector<jlong> uit;
+	uit.reserve(values.size()*2);
+	for(const auto &[tim,mgdL]:values) {
+		uit.push_back(tim);
+		uit.push_back(mgdL);
+		}
+	jlongArray juit=env->NewLongArray(uit.size());
+	env->SetLongArrayRegion(juit,0,uit.size(),uit.data());
 	return juit;
 	}
-extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipBacklog)(JNIEnv *env, jclass cl) {
-	if(!sensors)
+//skips from the given time up to now, also the values the sensor delivers later
+extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipFrom)(JNIEnv *env, jclass cl,jlong from) {
+	if(!sensors||from<=0)
 		return 0;
-	return skiplibre3backlog();
+	return skiplibre3window((uint32_t)from);
 	}
 #ifdef MAIN
 struct LibreHistEl {

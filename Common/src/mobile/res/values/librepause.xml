@@ -5,8 +5,12 @@
     <string name="tilelibreviewsending">Uploading</string>
     <string name="tilelibreviewpaused">Paused</string>
     <string name="tilelibreviewnotset">Not set up</string>
-    <string name="libreviewbacklogtitle">Skip values not sent yet?</string>
-    <string name="libreviewbacklogmessage">LibreView has not received %1$d values yet, from %2$s to %3$s.\n\nSkip: these values never go to LibreView. Sending continues with the next new value.\n\nSend: they are uploaded now.</string>
+    <string name="libreviewbacklogtitle">Skip the values of the pause?</string>
+    <string name="libreviewpausedsince">Paused since %1$s.</string>
+    <string name="libreviewpausedunknown">Paused, start unknown.</string>
+    <string name="libreviewskipexplain">Skip: values from the chosen time up to now never go to LibreView, also those the sensor delivers later (about 20 minutes). Older values are sent.\n\nSend: everything is sent.</string>
+    <string name="libreviewskipfrom">Skip from</string>
+    <string name="libreviewpausestart">%1$s  ·  start of pause</string>
     <string name="libreviewbacklogskip">Skip</string>
     <string name="libreviewbacklogsend">Send</string>
 </resources>

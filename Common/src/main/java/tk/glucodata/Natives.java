@@ -577,8 +577,8 @@ public static native void setnewYuApiKey(boolean l3,String jpass);
 public static native String getnewYuApiKey(boolean l3 );
 public static native boolean getuselibreview( );
 public static native void setuselibreview(boolean val);
-public static native long[] libreviewBacklog(); //{first,last,count} of Libre 3 values not sent to LibreView yet, or null
-public static native int libreviewSkipBacklog(); //these values are never sent
+public static native long[] libreviewPending(); //{time,mg/dL,...} of the Libre 3 values not sent to LibreView yet, in time order, or null
+public static native int libreviewSkipFrom(long from); //values from then up to now are never sent, also when the sensor delivers them later
 public static native void savelibrerubbish(String FirstName,String LastName,int dat,String GardianFirstName,String GuardianLastName);
 /*
 public static native int getDateOfBirth( );

@@ -68,11 +68,13 @@ public class LibreviewTile extends TileService {
          return;
          }
       if(Natives.getuselibreview()) {
+         Libreview.setpaused(this,true);
          Natives.setuselibreview(false);
          update();
          return;
          }
       final Runnable enable=()-> {
+         Libreview.setpaused(this,false);
          Natives.setuselibreview(true);
          update();
          };

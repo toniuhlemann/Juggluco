@@ -105,9 +105,11 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
   `Juggluco DIAG` zeigen. Definiert upstream `app_name` in einer neuen `values-xx`-Datei,
   braucht `Common/src/debug/res/values-xx/strings.xml` eine eigene Ueberschreibung, sonst
   heisst die Debug-App auf Geraeten in dieser Sprache wieder "Juggluco".
-- LibreView-Pause: das Ueberspringen setzt `libreviewnotsend` und `libreviewScan` so, wie ein
-  vollstaendiger Upload sie hinterlaesst. Aendert upstream diese Zeiger oder den Startsensor
-  von `sendlibre3viewdata` (gemeinsam in `libre3uploadstart`), `skiplibre3backlog` anpassen.
+- LibreView-Pause: Ueberspringen ist ein Zeitfenster je Sensor (`libreview-skips.csv`), das
+  `allhistory` beim Upload auslaesst (`inwindow`, vor dem Primaersensor-Routing); nur
+  `libreviewScan` wird beim Ueberspringen weitergesetzt. Aendert upstream `allhistory`, die
+  Zeiger oder den Startsensor von `sendlibre3viewdata` (gemeinsam in `libre3uploadstart`),
+  `skiplibre3window`/`forpending` anpassen.
 
 ## Bekannte Eigenheiten
 - Release-Builds definieren `NOLOG=1` + `NORAWSTREAM=1`; Debug-Builds loggen (`SCANLOG`)
@@ -129,14 +131,23 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
 ## LibreView-Pause (Fork)
 "An Libreview senden" AUS pausiert nur: Juggluco merkt sich je Sensor den naechsten noch
 nicht gesendeten Wert und schickt beim Wiedereinschalten alles Zurueckgehaltene nach (auch
-nach einem Sensorwechsel). Der Fork fragt deshalb beim Wiedereinschalten, wenn Werte warten:
-- **Ueberspringen**: diese Werte gehen nie an LibreView; gesendet wird ab dem naechsten neuen
-  Wert. Notizen (Insulin/KH), Routing und die Sensoranmeldung bleiben unberuehrt.
+nach einem Sensorwechsel). Der Fork merkt sich, wann pausiert wurde, und fragt beim
+Wiedereinschalten:
+- **Ueberspringen ab** (Auswahl: Pausenbeginn oder ein frueherer, noch nicht gesendeter
+  5-Minuten-Wert): Werte von dort bis jetzt gehen nie an LibreView, auch solche, die der
+  Sensor erst spaeter liefert. Werte davor werden normal gesendet. Notizen (Insulin/KH),
+  Routing und die Sensoranmeldung bleiben unberuehrt.
 - **Nachsenden**: Verhalten wie im Original.
 - **Abbrechen**: Senden bleibt aus.
 
-Gilt fuer Libre-3-Sensoren (Libre 2 wird nicht uebersprungen). Rueckgaengig ueber
-"Anfang aendern" mit einem Datum vor der Pause (Achtung: Vorgabe dort ist heute minus 89 Tage).
+Zwei Eigenheiten, die das Zeitfenster noetig machen (am 30.11.2026 am Geraet gesehen): Juggluco
+laedt nicht laufend hoch, sondern in Paketen mit oft ein bis zwei Stunden Abstand - "alles noch
+nicht Gesendete" reicht deshalb weit vor die Pause zurueck. Und Libre 3 liefert die
+5-Minuten-Werte, aus denen LibreView die Kurve zeichnet, rund 17-20 Minuten nach ihrer Zeit;
+beim Fortsetzen fehlen also die letzten Werte der Pause noch.
+
+Gilt fuer Libre-3-Sensoren (Libre 2 wird nicht uebersprungen). Ein Ueberspringen laesst sich
+nicht zuruecknehmen (die Zeile in `libreview-skips.csv` wirkt weiter).
 LibreView bekommt immer den Rohwert des Sensors, nie die Juggluco-Kalibrierung.
 
 Schnellzugriff: Schnelleinstellungs-Kachel **LibreView** (Benachrichtigungsleiste ganz
@@ -144,10 +155,11 @@ herunterziehen, Stift, Kachel hineinziehen). Antippen pausiert bzw. setzt fort, 
 Rueckfrage; Untertitel "Sendet"/"Pausiert". Ohne eingetragene LibreView-Zugangsdaten ist die
 Kachel ausgegraut.
 
-Fuer die LibreView-Sicht im Viewer: Jedes Ueberspringen wird je Sensor an
-`libreview-skips.csv` im Sensorordner angehaengt (`skippedAt,firstTime,lastTime,count`),
-sonst ist nach dem Weiterschieben der Upload-Position nicht mehr zu unterscheiden, was
-gesendet und was uebersprungen wurde. Lesend abrufbar ueber `/x/libreview-state`
+Jedes Ueberspringen wird je Sensor an `libreview-skips.csv` im Sensorordner angehaengt
+(`skippedAt,firstTime,lastTime,count`: Fensterbeginn, Fensterende = Zeitpunkt des
+Fortsetzens, Anzahl der dabei schon bekannten Werte). Die Datei ist zugleich die Liste der
+Fenster, die der Upload auslaesst, und Quelle fuer die LibreView-Sicht im Viewer. Lesend
+abrufbar ueber `/x/libreview-state`
 (`#libreview-state-v1`, `#sending=`, `#pending=first,last,count`, dann je Ueberspringen
 `sensorId skippedAt firstTime lastTime count`). Die Werte selbst liefert `/x/history`
 (5-Minuten-Werte, roh, nach Primaersensor gefiltert = was LibreView bekommt). Ueberspringen
