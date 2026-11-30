@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LibreView pause: quick settings tile and the question when resuming -->
+<resources>
+    <string name="tilelibreview" translatable="false">LibreView</string>
+    <string name="tilelibreviewsending">Uploading</string>
+    <string name="tilelibreviewpaused">Paused</string>
+    <string name="tilelibreviewnotset">Not set up</string>
+    <string name="libreviewbacklogtitle">Skip values not sent yet?</string>
+    <string name="libreviewbacklogmessage">LibreView has not received %1$d values yet, from %2$s to %3$s.\n\nSkip: these values never go to LibreView. Sending continues with the next new value.\n\nSend: they are uploaded now.</string>
+    <string name="libreviewbacklogskip">Skip</string>
+    <string name="libreviewbacklogsend">Send</string>
+</resources>

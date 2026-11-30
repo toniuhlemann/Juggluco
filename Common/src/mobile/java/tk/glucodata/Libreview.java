@@ -814,6 +814,30 @@ private static void getAccountid(MainActivity context,    Predicate<Boolean> get
          });
    }
 //      Natives.askServerforAccountID();
+
+static boolean configured() {
+   final String email=getlibreemail();
+   final String pass=getlibrepass();
+   return email!=null&&email.length()>=3&&pass!=null&&pass.length()>=3;
+   }
+/* Resuming after a pause: Juggluco keeps an upload position per sensor, so
+   everything the pause held back would be sent now. Asks whether to skip it.
+   Returns null when nothing is waiting. Framework AlertDialog, because the
+   quick settings tile has no AppCompat theme. */
+static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
+   final long[] backlog=Natives.libreviewBacklog();
+   if(backlog==null)
+      return null;
+   final var format=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT);
+   final String message=context.getString(R.string.libreviewbacklogmessage,(int)backlog[2],format.format(backlog[0]*1000L),format.format(backlog[1]*1000L));
+   return new android.app.AlertDialog.Builder(context).setTitle(R.string.libreviewbacklogtitle).setMessage(message).
+      setPositiveButton(R.string.libreviewbacklogskip,(dialog,id)-> {
+         Natives.libreviewSkipBacklog();
+         enable.run();
+         }).
+      setNegativeButton(R.string.libreviewbacklogsend,(dialog,id)-> enable.run()).
+      setNeutralButton(R.string.cancel,null).create();
+   }
 public static void  config(MainActivity act, View settingsview,CheckDirectionBox sendto,boolean[] donothing) {
    EnableControls(settingsview,false);
    var emaillabel=getlabel(act,R.string.email);
@@ -952,14 +976,20 @@ new View[]{russia,clear,help},
          boolean turnonlibre=sendtolibreview.isChecked();
          if(!getgegs.test(turnonlibre))
             return;
-         setuselibreview(turnonlibre);
-            
-         act.poponback();
-         layout.setVisibility(GONE);
-         removeContentView(layout);
-         EnableControls(settingsview,true);
-         sendto.setChecked(turnonlibre);
-         donothing[0]=false;
+         Runnable apply=()-> {
+            setuselibreview(turnonlibre);
+            act.poponback();
+            layout.setVisibility(GONE);
+            removeContentView(layout);
+            EnableControls(settingsview,true);
+            sendto.setChecked(turnonlibre);
+            donothing[0]=false;
+            };
+         final var backlog=(turnonlibre&&!usedlibre)?backlogDialog(act,apply):null;
+         if(backlog!=null)
+            backlog.show(); //Cancel keeps this dialog open
+         else
+            apply.run();
          });
    getaccountid.setOnClickListener(v->  {
          act.poponback();

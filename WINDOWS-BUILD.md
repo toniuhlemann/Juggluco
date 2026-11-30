@@ -105,6 +105,9 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
   `Juggluco DIAG` zeigen. Definiert upstream `app_name` in einer neuen `values-xx`-Datei,
   braucht `Common/src/debug/res/values-xx/strings.xml` eine eigene Ueberschreibung, sonst
   heisst die Debug-App auf Geraeten in dieser Sprache wieder "Juggluco".
+- LibreView-Pause: das Ueberspringen setzt `libreviewnotsend` und `libreviewScan` so, wie ein
+  vollstaendiger Upload sie hinterlaesst. Aendert upstream diese Zeiger oder den Startsensor
+  von `sendlibre3viewdata` (gemeinsam in `libre3uploadstart`), `skiplibre3backlog` anpassen.
 
 ## Bekannte Eigenheiten
 - Release-Builds definieren `NOLOG=1` + `NORAWSTREAM=1`; Debug-Builds loggen (`SCANLOG`)
@@ -122,3 +125,21 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
 4. Gegenprobe: AAPS zeigt frische Werte; Viewer-JG == Loop-BG.
 5. Diagnose-Datei bei Bedarf: adb exec-out run-as tk.glucodata.debug sh -c
    'cat files/<sensordir>/l3diag.csv'
+
+## LibreView-Pause (Fork)
+"An Libreview senden" AUS pausiert nur: Juggluco merkt sich je Sensor den naechsten noch
+nicht gesendeten Wert und schickt beim Wiedereinschalten alles Zurueckgehaltene nach (auch
+nach einem Sensorwechsel). Der Fork fragt deshalb beim Wiedereinschalten, wenn Werte warten:
+- **Ueberspringen**: diese Werte gehen nie an LibreView; gesendet wird ab dem naechsten neuen
+  Wert. Notizen (Insulin/KH), Routing und die Sensoranmeldung bleiben unberuehrt.
+- **Nachsenden**: Verhalten wie im Original.
+- **Abbrechen**: Senden bleibt aus.
+
+Gilt fuer Libre-3-Sensoren (Libre 2 wird nicht uebersprungen). Rueckgaengig ueber
+"Anfang aendern" mit einem Datum vor der Pause (Achtung: Vorgabe dort ist heute minus 89 Tage).
+LibreView bekommt immer den Rohwert des Sensors, nie die Juggluco-Kalibrierung.
+
+Schnellzugriff: Schnelleinstellungs-Kachel **LibreView** (Benachrichtigungsleiste ganz
+herunterziehen, Stift, Kachel hineinziehen). Antippen pausiert bzw. setzt fort, mit derselben
+Rueckfrage; Untertitel "Sendet"/"Pausiert". Ohne eingetragene LibreView-Zugangsdaten ist die
+Kachel ausgegraut.

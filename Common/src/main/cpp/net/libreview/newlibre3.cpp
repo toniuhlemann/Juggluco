@@ -347,9 +347,9 @@ extern Sensoren *sensors;
 bool sendnumbers3() {
 	return settings->data()->sendnumbers&&settings->data()->libre3nums;
 	}
-bool sendlibre3viewdata(bool hasnewcurrent,uint32_t nu) {
+//first sensor index the Libre 3 upload starts from
+static int libre3uploadstart(const int primaryind) {
 	int startsensor=settings->data()->startlibre3view;
-	const int primaryind=primarysensor::index();
 	if(primaryind>=0&&primaryind<startsensor) {
 		//a switch-back to a lower-index sensor must re-enter the upload range,
 		//otherwise its new tenure would never reach LibreView
@@ -357,6 +357,11 @@ bool sendlibre3viewdata(bool hasnewcurrent,uint32_t nu) {
 		if(prim&&prim->isLibre3())
 			startsensor=primaryind;
 		}
+	return startsensor;
+	}
+bool sendlibre3viewdata(bool hasnewcurrent,uint32_t nu) {
+	const int primaryind=primarysensor::index();
+	int startsensor=libre3uploadstart(primaryind);
 	int lastsensor=sensors->last();
 	int inhistory=0;
 	if(lastsensor<startsensor)	{
@@ -595,6 +600,85 @@ LIBRELOGAR("libresendmeasurements libre3 failed");
 LIBRELOGAR("libresendmeasurements libre3 NOREALSEND");
 #endif
 return false;
+	}
+
+/* LibreView pause. Switching "send to LibreView" off only pauses the upload:
+ * every Libre 3 sensor keeps the position of its next history value to send
+ * (libreviewnotsend), so switching on again uploads everything held back,
+ * e.g. the values of a sensor that read too low. On resuming, the user can
+ * skip that backlog instead. Libre 2 sensors are not handled. Stored glucose,
+ * notes, routing epochs and the sensor registration at LibreView stay as they
+ * are; "Change start" can move the positions back again. */
+struct libre3backlog {
+	uint32_t first=0,last=0;
+	int count=0;
+	};
+//history positions up to now, including gaps a later backfill may fill
+static int libre3historyend(const SensorGlucoseData *sens) {
+	return std::max<int>(sens->getinfo()->lastHistoricLifeCountReceivedPos+1,sens->getScanendhistory());
+	}
+static libre3backlog getlibre3backlog() {
+	libre3backlog back;
+	const int lastsensor=sensors->last();
+	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
+		SensorGlucoseData *sens=sensors->getSensorData(i);
+		if(!sens||!sens->isLibre3()||sens->getinfo()->libreviewsendall)
+			continue;
+		const char *sensname=sens->sensorname()->data();
+		const int end=libre3historyend(sens);
+		for(int iter=sens->getinfo()->libreviewnotsend;iter<end;iter++) {
+			const Glucose *gl=sens->getglucose(iter);
+			if(!gl->valid())
+				continue;
+			const uint32_t tim=gl->gettime();
+			if(!primarysensor::allowedat(sensname,tim)) //never uploaded anyway
+				continue;
+			if(!back.count||tim<back.first)
+				back.first=tim;
+			if(tim>back.last)
+				back.last=tim;
+			++back.count;
+			}
+		}
+	return back;
+	}
+static int skiplibre3backlog() {
+	int skipped=0;
+	const int lastsensor=sensors->last();
+	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
+		SensorGlucoseData *sens=sensors->getSensorData(i);
+		if(!sens||!sens->isLibre3()||sens->getinfo()->libreviewsendall)
+			continue;
+		auto *info=sens->getinfo();
+		const int end=libre3historyend(sens);
+		if(end>info->libreviewnotsend) {
+			skipped+=end-info->libreviewnotsend;
+			info->libreviewnotsend=end; //consumed without upload
+			}
+		const int polls=sens->pollcount(); //the current value waiting to be sent goes as well
+		if(polls>info->libreviewScan)
+			info->libreviewScan=polls;
+		}
+	LIBRELOGGER("skiplibre3backlog skipped %d history positions\n",skipped);
+	return skipped;
+	}
+#include "fromjava.h"
+//{first,last,count} of the Libre 3 history values LibreView has not received yet; null if none
+extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewBacklog)(JNIEnv *env, jclass cl) {
+	if(!sensors)
+		return nullptr;
+	const libre3backlog back=getlibre3backlog();
+	if(!back.count)
+		return nullptr;
+	const jlong uit[3]={back.first,back.last,back.count};
+	jlongArray juit=env->NewLongArray(3);
+	env->SetLongArrayRegion(juit,0,3,uit);
+	return juit;
+	}
+extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipBacklog)(JNIEnv *env, jclass cl) {
+	if(!sensors)
+		return 0;
+	return skiplibre3backlog();
 	}
 #ifdef MAIN
 struct LibreHistEl {
