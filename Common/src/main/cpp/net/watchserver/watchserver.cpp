@@ -2326,6 +2326,49 @@ static bool givelibreviewstate(std::string_view origin,recdata *outdata) {
    mktypeheader(start,start+body.size(),false,outdata,plain,origin);
    return true;
    }
+/* /x/libreview-sent: the history values LibreView accepted, as sent (newlibre3.cpp
+ * logsent: calibrated when Juggluco showed them calibrated). Marker
+ * "#libreview-sent-v1", header, then sensorId<TAB>time<TAB>mgdL<TAB>kind per value
+ * of the Libre 3 sensors of the last 120 days. A sensor's values before its first
+ * line went out before this log existed: raw history. Read only. */
+extern const char libreviewsentname[];
+static bool givelibreviewsent(std::string_view origin,recdata *outdata) {
+   if(!sensors)
+      return givenothing(outdata);
+   const uint32_t nu=time(nullptr);
+   constexpr const uint32_t window=120u*24u*60u*60u;
+   std::string body="#libreview-sent-v1\nsensorId\ttime\tmgdL\tkind\n";
+   char line[96];
+   for(const int ind:sensors->sensorsInPeriod(nu-window,nu)) {
+      SensorGlucoseData *sens=sensors->getSensorData(ind);
+      if(!sens||!sens->isLibre3())
+         continue;
+      pathconcat file(sens->getsensordir(),libreviewsentname);
+      FILE *fp=fopen(file.data(),"r");
+      if(!fp)
+         continue;
+      const char *serial=sensors->shortsensorname(ind)->data();
+      unsigned tim;
+      int mgdL;
+      char kind;
+      while(fgets(line,sizeof(line),fp)) {
+         if(sscanf(line,"%u,%d,%c",&tim,&mgdL,&kind)==3) { //the header line does not parse
+            char out[64];
+            snprintf(out,sizeof(out),"%s\t%u\t%d\t%c\n",serial,tim,mgdL,kind);
+            body+=out;
+            }
+         }
+      fclose(fp);
+      }
+   char *buf=outdata->allbuf=new(std::nothrow) char[webheaderreserve+body.size()];
+   if(!buf)
+      return outofmemory(outdata);
+   char *start=buf+webheaderreserve;
+   memcpy(start,body.data(),body.size());
+   constexpr const std::string_view plain=R"(text/plain; charset=utf-8)";
+   mktypeheader(start,start+body.size(),false,outdata,plain,origin);
+   return true;
+   }
 #endif
 
 std::string_view jugglucocommand="x/";
@@ -2800,6 +2843,11 @@ static bool jugglucos(const char * const input,int size, std::string_view hostna
     {constexpr const char libreviewstate[]="libreview-state";
     if(!strarcmp(libreviewstate,input)) {
         return givelibreviewstate(origin,outdata);
+        }
+      }
+    {constexpr const char libreviewsent[]="libreview-sent";
+    if(!strarcmp(libreviewsent,input)) {
+        return givelibreviewsent(origin,outdata);
         }
       }
 #endif

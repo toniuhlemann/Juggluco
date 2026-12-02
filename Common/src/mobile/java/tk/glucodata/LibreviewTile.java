@@ -20,8 +20,8 @@ import android.service.quicksettings.TileService;
 import androidx.annotation.RequiresApi;
 
 /* Quick settings tile: pauses and resumes "send to LibreView" without going
-   through the settings. Resuming asks about the held back values just like
-   the LibreView dialog does. */
+   through the settings. Resuming skips the values of the pause, see
+   Libreview.backlogDialog. */
 @RequiresApi(api = Build.VERSION_CODES.N)
 public class LibreviewTile extends TileService {
    private static boolean usable() {
@@ -55,12 +55,24 @@ public class LibreviewTile extends TileService {
    public void onStartListening() {
       update();
       }
+   /* Pausing needs no unlock: it only holds values back, and a tap on the
+      locked screen that waited for an unlock never paused (01.12.2026).
+      Resuming asks first, so it unlocks. */
    @Override
    public void onClick() {
+      if(usable()&&Natives.getuselibreview()) {
+         pause();
+         return;
+         }
       if(isLocked())
          unlockAndRun(this::toggle);
       else
          toggle();
+      }
+   private void pause() {
+      Libreview.setpaused(this,true);
+      Natives.setuselibreview(false);
+      update();
       }
    private void toggle() {
       if(!usable()) {
@@ -68,9 +80,7 @@ public class LibreviewTile extends TileService {
          return;
          }
       if(Natives.getuselibreview()) {
-         Libreview.setpaused(this,true);
-         Natives.setuselibreview(false);
-         update();
+         pause();
          return;
          }
       final Runnable enable=()-> {

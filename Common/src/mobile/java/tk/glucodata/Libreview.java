@@ -846,12 +846,15 @@ private static String glucose(long mgdL) {
    }
 private static final int maxstarts=72; //six hours of 5 minute values
 /* Resuming after a pause: Juggluco keeps an upload position per sensor, so
-   everything the pause held back would be sent now. Asks whether to skip a
+   everything the pause held back would be sent now. Resuming always skips a
    window instead: from the pause, or an earlier value not sent yet, up to now,
-   including values the sensor delivers only later. Returns null when there is
-   nothing to ask. Framework AlertDialog, because the quick settings tile has no
-   AppCompat theme; its theme is explicit, because on top of the app theme the
-   text was white on a white dialog. */
+   including values the sensor delivers only later. There is no button that
+   sends the paused values: one tap next to "skip" sent them all (01.12.2026).
+   Cancel stays paused. The dialog names the value LibreView gets from now on
+   (the one Juggluco shows) and warns while it is below 70. Returns null when
+   there is nothing to ask. Framework AlertDialog, because the quick settings
+   tile has no AppCompat theme; its theme is explicit, because on top of the
+   app theme the text was white on a white dialog. */
 static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    final long paused=pausedsince(context);
    final long[] pending=Natives.libreviewPending();
@@ -875,14 +878,22 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
          starts.add(pending[0]);
          }
       }
-   final String message=(paused!=0L?context.getString(R.string.libreviewpausedsince,clock(paused)):context.getString(R.string.libreviewpausedunknown))+"\n\n"+context.getString(R.string.libreviewskipexplain);
+   final var message=new StringBuilder(paused!=0L?context.getString(R.string.libreviewpausedsince,clock(paused)):context.getString(R.string.libreviewpausedunknown));
+   message.append("\n\n").append(context.getString(R.string.libreviewskipexplain));
+   final long[] now=Natives.libreviewShownNow();
+   if(now!=null&&now.length==3&&System.currentTimeMillis()/1000L-now[0]<15L*60L) {
+      final boolean calibrated=now[2]=='c'||now[2]=='k';
+      message.append("\n\n").append(context.getString(R.string.libreviewnowvalue,glucose(now[1]),context.getString(calibrated?R.string.libreviewkindcalibrated:R.string.libreviewkindraw)));
+      if(now[1]<70L)
+         message.append("\n").append(context.getString(R.string.libreviewstilllow));
+      }
    final var builder=new android.app.AlertDialog.Builder(context,android.R.style.Theme_DeviceDefault_Dialog_Alert);
    final Context themed=builder.getContext();
    final var spinner=new android.widget.Spinner(themed);
    final var adapter=new android.widget.ArrayAdapter<String>(themed,android.R.layout.simple_spinner_item,labels);
    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
    spinner.setAdapter(adapter);
-   spinner.setSelection(paused!=0L?0:labels.size()-1); //unknown start: everything held back, as before
+   spinner.setSelection(paused!=0L?0:labels.size()-1); //unknown start: everything held back
    final var label=new android.widget.TextView(themed);
    label.setText(R.string.libreviewskipfrom);
    label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,16);
@@ -894,13 +905,12 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    row.addView(label);
    row.addView(spinner);
    return builder.setTitle(R.string.libreviewbacklogtitle).setMessage(message).setView(row).
-      setPositiveButton(R.string.libreviewbacklogskip,(dialog,id)-> {
+      setPositiveButton(R.string.libreviewresume,(dialog,id)-> {
          final int chosen=spinner.getSelectedItemPosition();
          Natives.libreviewSkipFrom(starts.get(chosen>=0?chosen:0));
          enable.run();
          }).
-      setNegativeButton(R.string.libreviewbacklogsend,(dialog,id)-> enable.run()).
-      setNeutralButton(R.string.cancel,null).create();
+      setNegativeButton(R.string.cancel,null).create();
    }
 public static void  config(MainActivity act, View settingsview,CheckDirectionBox sendto,boolean[] donothing) {
    EnableControls(settingsview,false);

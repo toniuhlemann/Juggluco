@@ -30,6 +30,7 @@
 #include  <inttypes.h>
 #include <memory>
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -43,6 +44,7 @@
 #include "share/serial.hpp"
 #include "primarysensor.hpp"
 #include "libreview.hpp"
+#include "calibrate/Calibrator.hpp"
 #ifdef LIBRENUMBERS
 #include "librenumbers.hpp"
 #endif
@@ -144,14 +146,46 @@ return sprintf(buf,entry, factime,num,stamp, value);
 #define EXTRATIME 0
 #endif
 static_assert(sizeof(long long)==sizeof(int64_t), "");
-static int histel3_2str(const Glucose *el,const int64_t histor,char *buf) {
+/* LibreView gets the value Juggluco shows and passes on (widget, Viewer, AAPS):
+ * the stream value, calibrated when calibration is on and the sensor has a
+ * calibration, else raw (as glucoselong() in g.cpp). For a history value that is
+ * the stream value of the same minute: Libre 3 keeps its stream by lifeCount and
+ * a history value carries the lifeCount of its minute. Without that stream value,
+ * e.g. history read back after a gap, the history value, calibrated the same way.
+ * The calibration in force when sending is used. kind: 'c' calibrated stream,
+ * 's' raw stream, 'k' calibrated history, 'h' raw history. */
+struct shownvalue {
+	int mgdL;
+	char kind;
+	};
+static shownvalue streamshown(const SensorGlucoseData *sens,const ScanData *poll) {
+	auto cali=make_calibrator<ScanData>(sens);
+	if(const double val=cali.calibrateNow(*poll);!std::isnan(val))
+		return {(int)std::lround(val),'c'};
+	return {(int)poll->getmgdL(),'s'};
+	}
+static shownvalue historyshown(const SensorGlucoseData *sens,const Glucose *gl) {
+	const int id=gl->getid();
+	const int start=sens->getStreamStart();
+	const std::span<const ScanData> polls=sens->getPolldata();
+	if(id>=start&&(id-start)<(int)polls.size()) {
+		const ScanData *poll=&polls[id-start];
+		if(poll->getid()==(uint32_t)id&&poll->valid(0))
+			return streamshown(sens,poll);
+		}
+	auto cali=make_calibrator<Glucose>(sens);
+	if(const double val=cali.calibrateNow(*gl);!std::isnan(val))
+		return {(int)std::lround(val),'k'};
+	return {(int)gl->getmgdL(),'h'};
+	}
+static int histel3_2str(const Glucose *el,const int64_t histor,char *buf,const int mgdL) {
 	char gmttime[25+EXTRATIME];
 	auto tim=el->gettime();
 	int mil=getmmsec();
 	TdatestringGMT(tim,mil,gmttime);
 	char timestr[30+EXTRATIME];
 	Tdatestringlocal(tim,mil,timestr);
-	return historyformat(buf,gmttime,mkhistrecord(histor,el->getid()),timestr,(float)el->getmgdL());
+	return historyformat(buf,gmttime,mkhistrecord(histor,el->getid()),timestr,(float)mgdL);
 	}
 
 
@@ -254,7 +288,7 @@ bool getisviewed(time_t wastime) {
 		}
 	return false;
 	}
-static int addcurrent(char *buf,int64_t histor,const ScanData *el,bool &viewed) {
+static int addcurrent(char *buf,int64_t histor,const SensorGlucoseData *sens,const ScanData *el,bool &viewed) {
 	char gmttime[25+EXTRATIME];
 	auto tim=el->gettime();
 	int mil=getmmsec();
@@ -264,7 +298,7 @@ static int addcurrent(char *buf,int64_t histor,const ScanData *el,bool &viewed) 
 	int64_t recordnum=mkhistrecord(histor,el->getid());
 	viewed=getisviewed(tim) ;
 	const char *isviewed=viewed?"true":"false";
-	return sprintf(buf,onecurrent, trendName[el->tr],isviewed,gmttime,recordnum,timestr,(float)el->getmgdL());
+	return sprintf(buf,onecurrent, trendName[el->tr],isviewed,gmttime,recordnum,timestr,(float)streamshown(sens,el).mgdL);
 	}
 //uint16_t lastLifeCountReceived;
 
@@ -294,7 +328,7 @@ static int sendallcurrent(uint32_t nu,SensorGlucoseData *sens,char *buf,int *las
 		//the primary time series (no warm-up value of a parallel sensor)
 		if(el->current(i)&&primarysensor::allowedat(sensname,el->gettime())) {
 			int64_t histor=libreviewSensorNameID(sens);
-			int wrote=addcurrent(buf,histor,el,viewed);
+			int wrote=addcurrent(buf,histor,sens,el,viewed);
 			return wrote;
 			}
 		}
@@ -343,7 +377,46 @@ static bool inwindow(const skipwindows &wins,const uint32_t tim) {
 			return true;
 	return false;
 	}
-int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum) { //TODO remember endpos and set notsend=endpos+1
+/* Every history value LibreView accepted, as sent: a line time,mgdL,kind of
+ * libreview-sent.csv in the sensor directory (kind as in shownvalue). The
+ * Viewer's LibreView view takes the values from here, so a later calibration
+ * does not change what it shows. Values sent before this log existed were the
+ * raw history values. Additive only: a failure to write never stops the upload. */
+extern const char libreviewsentname[];
+const char libreviewsentname[]="libreview-sent.csv";
+struct sentvalue {
+	const SensorGlucoseData *sens;
+	uint32_t time;
+	int mgdL;
+	char kind;
+	};
+static void logsent(const std::vector<sentvalue> &sent) {
+	const SensorGlucoseData *was=nullptr;
+	int fd=-1;
+	for(const auto &val:sent) {
+		if(val.sens!=was) {
+			if(fd>=0)
+				close(fd);
+			was=val.sens;
+			pathconcat file(val.sens->getsensordir(),libreviewsentname);
+			fd=open(file.data(),O_APPEND|O_CREAT|O_WRONLY,S_IRUSR|S_IWUSR);
+			struct stat st;
+			if(fd>=0&&!fstat(fd,&st)&&st.st_size==0) {
+				static constexpr const char header[]="time,mgdL,kind\n";
+				write(fd,header,sizeof(header)-1);
+				}
+			}
+		if(fd<0)
+			continue;
+		char line[48];
+		const int len=snprintf(line,sizeof(line),"%u,%d,%c\n",val.time,val.mgdL,val.kind);
+		if(len>0&&len<(int)sizeof(line))
+			write(fd,line,len);
+		}
+	if(fd>=0)
+		close(fd);
+	}
+int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum,std::vector<sentvalue> &sent) { //TODO remember endpos and set notsend=endpos+1
 	const int endpos=sens->getinfo()->lastHistoricLifeCountReceivedPos;
 	const int notsend=sens->getinfo()->libreviewnotsend;
 	LIBRELOGGER("lastHistoricLifeCountReceivedPos=%d libreviewnotsend=%d\n",endpos, notsend);
@@ -374,7 +447,9 @@ int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum
 					break; //attribution not final yet: retry next round instead of sealing it via libreviewnotsend
 				continue; //finally outside every tenure: consumed without upload
 				}
-			pos+=histel3_2str(gl,histor,buf+pos);
+			const shownvalue shown=historyshown(sens,gl);
+			pos+=histel3_2str(gl,histor,buf+pos,shown.mgdL);
+			sent.push_back({sens,gl->gettime(),shown.mgdL,shown.kind});
 			*lasttime=gl->gettime();
 			buf[pos++]=',';
 			}
@@ -592,11 +667,13 @@ if(wroteinsulin>0) {
 addarray(afterinsulin);
 uint32_t lasthisttime=0;
 int nextnum=0,lastwrote=-1;
-if(inhistory>0) { 
+std::vector<sentvalue> sent;
+if(inhistory>0) {
+	sent.reserve(inhistory);
 	for(int i=startsensor;i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
 		if(sens->isLibre3()) {
-			int wrote=allhistory(sens,uitptr,&lasthisttime,&nextnum);
+			int wrote=allhistory(sens,uitptr,&lasthisttime,&nextnum,sent);
 			if(wrote) {
 				uitptr+=wrote;
 				lastwrote=i;
@@ -627,6 +704,7 @@ if(nextsensor<0) {
 bool datasend=libresendmeasurements(true,buf,uitlen);
 if(datasend) {
 	LIBRELOGAR("libresendmeasurements libre3 success");
+	logsent(sent);
 	numbers.onSuccess();
 //	int nextsensor=(wrotecurrent>0)?lastsensor:lastwrote;
 	if(nextsensor>=0) {
@@ -792,8 +870,8 @@ extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewPending)(JNIEnv *env, 
 	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
 		if(hasupload3(sens))
-			forpending(sens,[&values](const uint32_t tim,const Glucose *gl) {
-				values.emplace_back(tim,(int)gl->getmgdL());
+			forpending(sens,[&values,sens](const uint32_t tim,const Glucose *gl) {
+				values.emplace_back(tim,historyshown(sens,gl).mgdL); //as the upload would send it
 				});
 		}
 	if(values.empty())
@@ -814,6 +892,23 @@ extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipFrom)(JNIEnv *env, jclas
 	if(!sensors||from<=0)
 		return 0;
 	return skiplibre3window((uint32_t)from);
+	}
+//the newest value as LibreView would get it now: {time,mg/dL,kind} (kind as in shownvalue); null if none
+extern std::pair<const SensorGlucoseData *,int> getlaststream(const uint32_t nu);
+extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewShownNow)(JNIEnv *env, jclass cl) {
+	if(!sensors)
+		return nullptr;
+	const auto [hist,_]=getlaststream(time(nullptr));
+	if(!hist)
+		return nullptr;
+	const ScanData *poll=primarysensor::lastallowedstream(hist);
+	if(!poll||!poll->valid(0))
+		return nullptr;
+	const shownvalue shown=streamshown(hist,poll);
+	const jlong uit[3]{(jlong)poll->gettime(),shown.mgdL,shown.kind};
+	jlongArray juit=env->NewLongArray(3);
+	env->SetLongArrayRegion(juit,0,3,uit);
+	return juit;
 	}
 #ifdef MAIN
 struct LibreHistEl {

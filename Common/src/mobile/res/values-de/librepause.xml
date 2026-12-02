@@ -4,12 +4,15 @@
     <string name="tilelibreviewsending">Sendet</string>
     <string name="tilelibreviewpaused">Pausiert</string>
     <string name="tilelibreviewnotset">Nicht eingerichtet</string>
-    <string name="libreviewbacklogtitle">Werte aus der Pause überspringen?</string>
+    <string name="libreviewbacklogtitle">LibreView fortsetzen</string>
     <string name="libreviewpausedsince">Pausiert seit %1$s.</string>
     <string name="libreviewpausedunknown">Pausiert, Beginn unbekannt.</string>
-    <string name="libreviewskipexplain">Überspringen: Werte ab der gewählten Zeit bis jetzt gehen nie an LibreView, auch solche, die der Sensor erst später liefert (etwa 20 Minuten). Ältere Werte werden gesendet.\n\nNachsenden: Alles wird gesendet.</string>
+    <string name="libreviewskipexplain">Werte ab der gewählten Zeit bis jetzt gehen nie an LibreView, auch solche, die der Sensor erst später liefert (etwa 20 Minuten). Ältere Werte und alles ab jetzt werden gesendet.</string>
+    <string name="libreviewnowvalue">Jetzt an LibreView: %1$s (%2$s)</string>
+    <string name="libreviewkindcalibrated">kalibriert</string>
+    <string name="libreviewkindraw">Sensorwert</string>
+    <string name="libreviewstilllow">Noch unter 70: ab jetzt gehen diese Werte an LibreView.</string>
     <string name="libreviewskipfrom">Überspringen ab</string>
     <string name="libreviewpausestart">%1$s  ·  Pausenbeginn</string>
-    <string name="libreviewbacklogskip">Überspringen</string>
-    <string name="libreviewbacklogsend">Nachsenden</string>
+    <string name="libreviewresume">Fortsetzen</string>
 </resources>
