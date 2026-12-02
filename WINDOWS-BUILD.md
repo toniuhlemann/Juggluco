@@ -112,7 +112,8 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
   `skiplibre3window`/`forpending` anpassen.
 - LibreView-Wert: `allhistory`/`addcurrent` senden `historyshown`/`streamshown` (Wert wie
   Widget/AAPS: Stream-Wert derselben Minute, kalibriert wenn aktiv) und protokollieren jeden
-  gesendeten Wert in `libreview-sent.csv` (`logsent` nach Erfolg). Aendert upstream die
+  gesendeten Wert in `libreview-sent.csv` (`logsent` nach Erfolg), jeden in einem
+  Ueberspringen-Fenster ausgelassenen in `libreview-skipped.csv` (`logskipped`). Aendert upstream die
   Werte im Upload oder `make_calibrator`/`calibrateNow`, beides nachziehen.
 
 ## Bekannte Eigenheiten
@@ -137,13 +138,14 @@ Gebaute APKs liegen mit MANIFEST.md unter `C:\Users\toniu\JugglucoBuilds\`.
 nicht gesendeten Wert und schickt beim Wiedereinschalten alles Zurueckgehaltene nach (auch
 nach einem Sensorwechsel). Der Fork merkt sich, wann pausiert wurde, und fragt beim
 Wiedereinschalten ("LibreView fortsetzen"):
-- **Fortsetzen** mit **Ueberspringen ab** (Auswahl: Pausenbeginn oder ein frueherer, noch
-  nicht gesendeter 5-Minuten-Wert): Werte von dort bis jetzt gehen nie an LibreView, auch
+- **Fortsetzen** mit **Ueberspringen ab** (Auswahl: Pausenbeginn, ein frueherer, noch
+  nicht gesendeter 5-Minuten-Wert oder als letzter Eintrag "nichts - alles senden" fuer eine
+  versehentliche Pause): Werte von dort bis jetzt gehen nie an LibreView, auch
   solche, die der Sensor erst spaeter liefert. Werte davor werden normal gesendet. Notizen
   (Insulin/KH), Routing und die Sensoranmeldung bleiben unberuehrt.
 - **Abbrechen**: Senden bleibt aus.
-Ein "Nachsenden" gibt es nicht mehr (seit 02.12.2026): ein Tipp daneben schickte am 01.12.
-alle Pausenwerte. Der Dialog nennt den Wert, den LibreView ab jetzt bekommt, und warnt,
+Einen Knopf "Nachsenden" gibt es nicht mehr (seit 02.12.2026): ein Tipp daneben schickte am 01.12.
+alle Pausenwerte; alles senden geht nur noch ueber den letzten Eintrag der Auswahl. Der Dialog nennt den Wert, den LibreView ab jetzt bekommt, und warnt,
 solange er unter 70 liegt.
 
 Zwei Eigenheiten, die das Zeitfenster noetig machen (am 30.11.2026 am Geraet gesehen): Juggluco
@@ -161,7 +163,10 @@ Stream-Wert (Luecke) der 5-Minuten-Wert, ebenso kalibriert oder roh. Es gilt die
 beim Senden; eine spaetere Kalibrierung aendert Gesendetes nicht. Jeder gesendete Wert steht
 in `libreview-sent.csv` im Sensorordner (`time,mgdL,kind`, kind c/s = Stream kalibriert/roh,
 k/h = 5-Minuten-Wert kalibriert/roh), lesend ueber `/x/libreview-sent`
-(`#libreview-sent-v1`, dann `sensorId time mgdL kind`).
+(`#libreview-sent-v1`, dann `sensorId time mgdL kind`). Ebenso jeder Wert, den ein
+Ueberspringen-Fenster ausgelassen hat, so wie er gesendet worden waere: `libreview-skipped.csv`,
+`/x/libreview-skipped` (`#libreview-skipped-v1`); geschrieben nach dem naechsten erfolgreichen
+Upload, Fenster von vor dieser Datei (vor dem 02.12.2026 mittags) haben keine Zeilen.
 
 Schnellzugriff: Schnelleinstellungs-Kachel **LibreView** (Benachrichtigungsleiste ganz
 herunterziehen, Stift, Kachel hineinziehen). Antippen pausiert (auch auf dem Sperrbildschirm,

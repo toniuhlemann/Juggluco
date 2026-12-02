@@ -390,7 +390,7 @@ struct sentvalue {
 	int mgdL;
 	char kind;
 	};
-static void logsent(const std::vector<sentvalue> &sent) {
+static void logvalues(const std::vector<sentvalue> &sent,const char *name) {
 	const SensorGlucoseData *was=nullptr;
 	int fd=-1;
 	for(const auto &val:sent) {
@@ -398,7 +398,7 @@ static void logsent(const std::vector<sentvalue> &sent) {
 			if(fd>=0)
 				close(fd);
 			was=val.sens;
-			pathconcat file(val.sens->getsensordir(),libreviewsentname);
+			pathconcat file(val.sens->getsensordir(),name);
 			fd=open(file.data(),O_APPEND|O_CREAT|O_WRONLY,S_IRUSR|S_IWUSR);
 			struct stat st;
 			if(fd>=0&&!fstat(fd,&st)&&st.st_size==0) {
@@ -416,7 +416,53 @@ static void logsent(const std::vector<sentvalue> &sent) {
 	if(fd>=0)
 		close(fd);
 	}
-int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum,std::vector<sentvalue> &sent) { //TODO remember endpos and set notsend=endpos+1
+static void logsent(const std::vector<sentvalue> &sent) {
+	logvalues(sent,libreviewsentname);
+	}
+/* Every history value a skip window kept from LibreView, as it would have been
+ * sent: a line time,mgdL,kind of libreview-skipped.csv in the sensor directory,
+ * readable via /x/libreview-skipped, so the Viewer can show what was left out.
+ * allhistory visits the values of a window on every upload until a later value
+ * is sent; skippedlogged keeps each value from being logged twice. Written after
+ * a successful upload, like libreview-sent.csv. Additive only. */
+extern const char libreviewskippedname[];
+const char libreviewskippedname[]="libreview-skipped.csv";
+static std::mutex skippedmutex;
+static std::map<std::string,uint32_t> skippedlogged; //sensor directory -> newest logged time
+static uint32_t &newestskipped(const SensorGlucoseData *sens) { //with skippedmutex held
+	const std::string &dir=sens->getsensordir();
+	if(auto found=skippedlogged.find(dir);found!=skippedlogged.end())
+		return found->second;
+	uint32_t newest=0;
+	pathconcat file(dir,libreviewskippedname);
+	if(FILE *fp=fopen(file.data(),"r")) {
+		char line[64];
+		unsigned tim;
+		int mgdL;
+		char kind;
+		while(fgets(line,sizeof(line),fp))
+			if(sscanf(line,"%u,%d,%c",&tim,&mgdL,&kind)==3&&tim>newest) //the header does not parse
+				newest=tim;
+		fclose(fp);
+		}
+	return skippedlogged[dir]=newest;
+	}
+static void logskipped(const std::vector<sentvalue> &skipped) {
+	if(skipped.empty())
+		return;
+	std::lock_guard<std::mutex> lock(skippedmutex);
+	std::vector<sentvalue> fresh;
+	for(const auto &val:skipped)
+		if(val.time>newestskipped(val.sens))
+			fresh.push_back(val);
+	logvalues(fresh,libreviewskippedname);
+	for(const auto &val:fresh) {
+		uint32_t &newest=newestskipped(val.sens);
+		if(val.time>newest)
+			newest=val.time;
+		}
+	}
+int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum,std::vector<sentvalue> &sent,std::vector<sentvalue> &skippedvals) { //TODO remember endpos and set notsend=endpos+1
 	const int endpos=sens->getinfo()->lastHistoricLifeCountReceivedPos;
 	const int notsend=sens->getinfo()->libreviewnotsend;
 	LIBRELOGGER("lastHistoricLifeCountReceivedPos=%d libreviewnotsend=%d\n",endpos, notsend);
@@ -437,8 +483,13 @@ int allhistory(SensorGlucoseData *sens,char *buf,uint32_t *lasttime,int *nextnum
 	for(;iter<=endpos;iter++) {
 		const Glucose *gl=sens->getglucose(iter);
 		if(gl->valid()) {
-			if(inwindow(skipped,gl->gettime()))
-				continue; //skipped by the user: consumed without upload
+			if(inwindow(skipped,gl->gettime())) { //skipped by the user: consumed without upload
+				if(primarysensor::allowedat(sensname,gl->gettime())) { //would have been sent
+					const shownvalue shown=historyshown(sens,gl);
+					skippedvals.push_back({sens,gl->gettime(),shown.mgdL,shown.kind});
+					}
+				continue;
+				}
 			//per-value primary routing: LibreView receives one continuous primary
 			//series; values outside this sensor's own tenure (e.g. warm-up of a
 			//parallel sensor) are never uploaded, also not later
@@ -667,13 +718,13 @@ if(wroteinsulin>0) {
 addarray(afterinsulin);
 uint32_t lasthisttime=0;
 int nextnum=0,lastwrote=-1;
-std::vector<sentvalue> sent;
+std::vector<sentvalue> sent,skippedvals;
 if(inhistory>0) {
 	sent.reserve(inhistory);
 	for(int i=startsensor;i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
 		if(sens->isLibre3()) {
-			int wrote=allhistory(sens,uitptr,&lasthisttime,&nextnum,sent);
+			int wrote=allhistory(sens,uitptr,&lasthisttime,&nextnum,sent,skippedvals);
 			if(wrote) {
 				uitptr+=wrote;
 				lastwrote=i;
@@ -705,6 +756,7 @@ bool datasend=libresendmeasurements(true,buf,uitlen);
 if(datasend) {
 	LIBRELOGAR("libresendmeasurements libre3 success");
 	logsent(sent);
+	logskipped(skippedvals);
 	numbers.onSuccess();
 //	int nextsensor=(wrotecurrent>0)?lastsensor:lastwrote;
 	if(nextsensor>=0) {

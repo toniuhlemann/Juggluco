@@ -2330,20 +2330,25 @@ static bool givelibreviewstate(std::string_view origin,recdata *outdata) {
  * logsent: calibrated when Juggluco showed them calibrated). Marker
  * "#libreview-sent-v1", header, then sensorId<TAB>time<TAB>mgdL<TAB>kind per value
  * of the Libre 3 sensors of the last 120 days. A sensor's values before its first
- * line went out before this log existed: raw history. Read only. */
+ * line went out before this log existed: raw history. Read only.
+ * /x/libreview-skipped: the same for the values a skip window kept from LibreView,
+ * as they would have been sent (libreview-skipped.csv, marker "#libreview-skipped-v1");
+ * windows from before this log have no lines. */
 extern const char libreviewsentname[];
-static bool givelibreviewsent(std::string_view origin,recdata *outdata) {
+extern const char libreviewskippedname[];
+static bool givelibreviewvalues(std::string_view origin,recdata *outdata,const char *name,const char *marker) {
    if(!sensors)
       return givenothing(outdata);
    const uint32_t nu=time(nullptr);
    constexpr const uint32_t window=120u*24u*60u*60u;
-   std::string body="#libreview-sent-v1\nsensorId\ttime\tmgdL\tkind\n";
+   std::string body=marker;
+   body+="\nsensorId\ttime\tmgdL\tkind\n";
    char line[96];
    for(const int ind:sensors->sensorsInPeriod(nu-window,nu)) {
       SensorGlucoseData *sens=sensors->getSensorData(ind);
       if(!sens||!sens->isLibre3())
          continue;
-      pathconcat file(sens->getsensordir(),libreviewsentname);
+      pathconcat file(sens->getsensordir(),name);
       FILE *fp=fopen(file.data(),"r");
       if(!fp)
          continue;
@@ -2847,7 +2852,12 @@ static bool jugglucos(const char * const input,int size, std::string_view hostna
       }
     {constexpr const char libreviewsent[]="libreview-sent";
     if(!strarcmp(libreviewsent,input)) {
-        return givelibreviewsent(origin,outdata);
+        return givelibreviewvalues(origin,outdata,libreviewsentname,"#libreview-sent-v1");
+        }
+      }
+    {constexpr const char libreviewskipped[]="libreview-skipped";
+    if(!strarcmp(libreviewskipped,input)) {
+        return givelibreviewvalues(origin,outdata,libreviewskippedname,"#libreview-skipped-v1");
         }
       }
 #endif

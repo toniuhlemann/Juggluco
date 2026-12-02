@@ -7,12 +7,13 @@
     <string name="libreviewbacklogtitle">LibreView fortsetzen</string>
     <string name="libreviewpausedsince">Pausiert seit %1$s.</string>
     <string name="libreviewpausedunknown">Pausiert, Beginn unbekannt.</string>
-    <string name="libreviewskipexplain">Werte ab der gewählten Zeit bis jetzt gehen nie an LibreView, auch solche, die der Sensor erst später liefert (etwa 20 Minuten). Ältere Werte und alles ab jetzt werden gesendet.</string>
+    <string name="libreviewskipexplain">Werte ab der gewählten Zeit bis jetzt gehen nie an LibreView, auch solche, die der Sensor erst später liefert (etwa 20 Minuten). Ältere Werte und alles ab jetzt werden gesendet. Nach einer versehentlichen Pause: „nichts – alles senden“ wählen.</string>
     <string name="libreviewnowvalue">Jetzt an LibreView: %1$s (%2$s)</string>
     <string name="libreviewkindcalibrated">kalibriert</string>
     <string name="libreviewkindraw">Sensorwert</string>
     <string name="libreviewstilllow">Noch unter 70: ab jetzt gehen diese Werte an LibreView.</string>
     <string name="libreviewskipfrom">Überspringen ab</string>
     <string name="libreviewpausestart">%1$s  ·  Pausenbeginn</string>
+    <string name="libreviewskipnothing">nichts – alles senden</string>
     <string name="libreviewresume">Fortsetzen</string>
 </resources>

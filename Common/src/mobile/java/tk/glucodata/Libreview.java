@@ -855,6 +855,7 @@ private static final int maxstarts=72; //six hours of 5 minute values
    there is nothing to ask. Framework AlertDialog, because the quick settings
    tile has no AppCompat theme; its theme is explicit, because on top of the
    app theme the text was white on a white dialog. */
+private static final long noskip=-1L; //"skip from" entry that skips nothing
 static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    final long paused=pausedsince(context);
    final long[] pending=Natives.libreviewPending();
@@ -878,6 +879,11 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
          starts.add(pending[0]);
          }
       }
+   final int oldest=labels.size()-1;
+   //after an accidental pause: send everything after all. Last entry, so it takes a deliberate choice
+   //(a former "send" button next to "skip" was pressed by mistake)
+   labels.add(context.getString(R.string.libreviewskipnothing));
+   starts.add(noskip);
    final var message=new StringBuilder(paused!=0L?context.getString(R.string.libreviewpausedsince,clock(paused)):context.getString(R.string.libreviewpausedunknown));
    message.append("\n\n").append(context.getString(R.string.libreviewskipexplain));
    final long[] now=Natives.libreviewShownNow();
@@ -893,7 +899,7 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    final var adapter=new android.widget.ArrayAdapter<String>(themed,android.R.layout.simple_spinner_item,labels);
    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
    spinner.setAdapter(adapter);
-   spinner.setSelection(paused!=0L?0:labels.size()-1); //unknown start: everything held back
+   spinner.setSelection(paused!=0L?0:oldest); //unknown start: everything held back
    final var label=new android.widget.TextView(themed);
    label.setText(R.string.libreviewskipfrom);
    label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,16);
@@ -907,7 +913,9 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    return builder.setTitle(R.string.libreviewbacklogtitle).setMessage(message).setView(row).
       setPositiveButton(R.string.libreviewresume,(dialog,id)-> {
          final int chosen=spinner.getSelectedItemPosition();
-         Natives.libreviewSkipFrom(starts.get(chosen>=0?chosen:0));
+         final long from=starts.get(chosen>=0?chosen:0);
+         if(from!=noskip)
+            Natives.libreviewSkipFrom(from);
          enable.run();
          }).
       setNegativeButton(R.string.cancel,null).create();
