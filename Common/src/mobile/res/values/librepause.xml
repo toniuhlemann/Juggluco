@@ -8,12 +8,14 @@
     <string name="libreviewbacklogtitle">Resume LibreView</string>
     <string name="libreviewpausedsince">Paused since %1$s.</string>
     <string name="libreviewpausedunknown">Paused, start unknown.</string>
-    <string name="libreviewskipexplain">Values from the chosen time up to now never go to LibreView, also those the sensor delivers later (about 20 minutes). Older values and everything from now on are sent. After an accidental pause choose “nothing – send all”.</string>
+    <string name="libreviewskipexplain">Values from “from” to “until” never go to LibreView, also those the sensor delivers later (about 20 minutes). Everything before and after is sent. For a short low at night: set “until” to the last value of the low. After an accidental pause choose “nothing – send all”.</string>
     <string name="libreviewnowvalue">LibreView gets now: %1$s (%2$s)</string>
     <string name="libreviewkindcalibrated">calibrated</string>
     <string name="libreviewkindraw">sensor value</string>
     <string name="libreviewstilllow">Still below 70: from now on LibreView gets these values.</string>
     <string name="libreviewskipfrom">Skip from</string>
+    <string name="libreviewskipuntil">until</string>
+    <string name="libreviewskipnow">now</string>
     <string name="libreviewpausestart">%1$s  ·  start of pause</string>
     <string name="libreviewskipnothing">nothing – send all</string>
     <string name="libreviewresume">Resume</string>

@@ -847,9 +847,12 @@ private static String glucose(long mgdL) {
 private static final int maxstarts=72; //six hours of 5 minute values
 /* Resuming after a pause: Juggluco keeps an upload position per sensor, so
    everything the pause held back would be sent now. Resuming always skips a
-   window instead: from the pause, or an earlier value not sent yet, up to now,
-   including values the sensor delivers only later. There is no button that
-   sends the paused values: one tap next to "skip" sent them all (01.12.2026).
+   window instead: from the pause, or an earlier value not sent yet, up to now
+   or up to a chosen value not sent yet ("until"), including values the sensor
+   delivers only later; with an earlier end the values after it are sent (a
+   short low at night without the rest of the night). Sending everything takes
+   the last "skip from" entry, not a button: one tap next to "skip" sent them
+   all (01.12.2026).
    Cancel stays paused. The dialog names the value LibreView gets from now on
    (the one Juggluco shows) and warns while it is below 70. Returns null when
    there is nothing to ask. Framework AlertDialog, because the quick settings
@@ -900,25 +903,69 @@ static android.app.AlertDialog backlogDialog(Context context,Runnable enable) {
    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
    spinner.setAdapter(adapter);
    spinner.setSelection(paused!=0L?0:oldest); //unknown start: everything held back
-   final var label=new android.widget.TextView(themed);
-   label.setText(R.string.libreviewskipfrom);
-   label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,16);
-   final var row=new android.widget.LinearLayout(themed);
-   row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-   row.setGravity(Gravity.CENTER_VERTICAL);
+   //"until": now, or a value not sent yet from the chosen start on, oldest first,
+   //so an end shortly after the start is near the top
+   final var endlabels=new java.util.ArrayList<String>();
+   final var ends=new java.util.ArrayList<Long>();
+   final var endspinner=new android.widget.Spinner(themed);
+   final var endadapter=new android.widget.ArrayAdapter<String>(themed,android.R.layout.simple_spinner_item,endlabels);
+   endadapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+   endspinner.setAdapter(endadapter);
+   final Runnable fillends=()-> {
+      final int chosen=spinner.getSelectedItemPosition();
+      final long from=starts.get(chosen>=0?chosen:0);
+      endlabels.clear();
+      ends.clear();
+      endlabels.add(context.getString(R.string.libreviewskipnow));
+      ends.add(untilnow);
+      if(from!=noskip&&pending!=null) {
+         for(int i=0;i<pending.length&&ends.size()<=maxstarts;i+=2) {
+            if(pending[i]<from)
+               continue;
+            endlabels.add(clock(pending[i])+"  ·  "+glucose(pending[i+1]));
+            ends.add(pending[i]);
+            }
+         }
+      endadapter.notifyDataSetChanged();
+      endspinner.setSelection(0);
+      endspinner.setEnabled(from!=noskip);
+      };
+   fillends.run();
+   spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+      @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
+         fillends.run();
+         }
+      @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {
+         }
+      });
    final int pad=(int)(20*themed.getResources().getDisplayMetrics().density);
-   row.setPadding(pad,pad/2,pad,0);
-   row.addView(label);
-   row.addView(spinner);
-   return builder.setTitle(R.string.libreviewbacklogtitle).setMessage(message).setView(row).
+   final var table=new android.widget.TableLayout(themed);
+   table.setPadding(pad,pad/2,pad,0);
+   table.addView(choicerow(themed,R.string.libreviewskipfrom,spinner,pad/2));
+   table.addView(choicerow(themed,R.string.libreviewskipuntil,endspinner,pad/2));
+   return builder.setTitle(R.string.libreviewbacklogtitle).setMessage(message).setView(table).
       setPositiveButton(R.string.libreviewresume,(dialog,id)-> {
          final int chosen=spinner.getSelectedItemPosition();
          final long from=starts.get(chosen>=0?chosen:0);
-         if(from!=noskip)
-            Natives.libreviewSkipFrom(from);
+         if(from!=noskip) {
+            final int endpos=endspinner.getSelectedItemPosition();
+            Natives.libreviewSkipWindow(from,endpos>0&&endpos<ends.size()?ends.get(endpos):untilnow);
+            }
          enable.run();
          }).
       setNegativeButton(R.string.cancel,null).create();
+   }
+private static final long untilnow=0L; //"until" entry: the window ends when resuming
+private static android.widget.TableRow choicerow(Context themed,int text,View choice,int gap) {
+   final var label=new android.widget.TextView(themed);
+   label.setText(text);
+   label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,16);
+   label.setPadding(0,0,gap,0);
+   final var row=new android.widget.TableRow(themed);
+   row.setGravity(Gravity.CENTER_VERTICAL);
+   row.addView(label);
+   row.addView(choice);
+   return row;
    }
 public static void  config(MainActivity act, View settingsview,CheckDirectionBox sendto,boolean[] donothing) {
    EnableControls(settingsview,false);

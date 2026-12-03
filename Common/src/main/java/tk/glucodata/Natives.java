@@ -578,7 +578,7 @@ public static native String getnewYuApiKey(boolean l3 );
 public static native boolean getuselibreview( );
 public static native void setuselibreview(boolean val);
 public static native long[] libreviewPending(); //{time,mg/dL,...} of the Libre 3 values not sent to LibreView yet, in time order, or null
-public static native int libreviewSkipFrom(long from); //values from then up to now are never sent, also when the sensor delivers them later
+public static native int libreviewSkipWindow(long from,long to); //values from from up to to (0: up to now) are never sent, also when the sensor delivers them later
 public static native long[] libreviewShownNow(); //{time,mg/dL,kind} of the newest value as LibreView would get it now ('c'/'k' calibrated, 's'/'h' raw), or null
 public static native void savelibrerubbish(String FirstName,String LastName,int dat,String GardianFirstName,String GuardianLastName);
 /*

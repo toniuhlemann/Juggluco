@@ -149,7 +149,9 @@ alle Pausenwerte; alles senden geht nur noch ueber den letzten Eintrag der Auswa
 solange er unter 70 liegt.
 
 Zwei Eigenheiten, die das Zeitfenster noetig machen (am 30.11.2026 am Geraet gesehen): Juggluco
-laedt nicht laufend hoch, sondern in Paketen mit oft ein bis zwei Stunden Abstand - "alles noch
+laedt nicht laufend hoch, sondern in Paketen mit oft ein bis zwei Stunden Abstand (ohne
+"LibreCurrentOnly" nur beim Verlassen der App, hoechstens alle 20 Minuten, bei Netz-zurueck,
+NFC-Scan oder "Senden"; nachts ohne App-Oeffnen oft stundenlang nichts) - "alles noch
 nicht Gesendete" reicht deshalb weit vor die Pause zurueck. Und Libre 3 liefert die
 5-Minuten-Werte, aus denen LibreView die Kurve zeichnet, rund 17-20 Minuten nach ihrer Zeit;
 beim Fortsetzen fehlen also die letzten Werte der Pause noch.
@@ -174,8 +176,11 @@ ohne Entsperren) bzw. setzt fort, mit derselben Rueckfrage (verlangt Entsperren)
 "Sendet"/"Pausiert". Ohne eingetragene LibreView-Zugangsdaten ist die Kachel ausgegraut.
 
 Jedes Ueberspringen wird je Sensor an `libreview-skips.csv` im Sensorordner angehaengt
-(`skippedAt,firstTime,lastTime,count`: Fensterbeginn, Fensterende = Zeitpunkt des
-Fortsetzens, Anzahl der dabei schon bekannten Werte). Die Datei ist zugleich die Liste der
+(`skippedAt,firstTime,lastTime,count`: Zeitpunkt des Fortsetzens, Fensterbeginn, Fensterende =
+gewaehltes "bis" oder Zeitpunkt des Fortsetzens, Anzahl der dabei schon bekannten Werte).
+Die Rueckfrage beim Fortsetzen hat dafuer "Ueberspringen ab" und "bis" (seit 03.12.2026): "bis"
+steht auf "jetzt" oder auf einem noch nicht gesendeten Wert ab dem Beginn; mit einem frueheren
+Ende gehen die Werte danach an LibreView (kurzes Tief in der Nacht, ohne die restliche Nacht). Die Datei ist zugleich die Liste der
 Fenster, die der Upload auslaesst, und Quelle fuer die LibreView-Sicht im Viewer. Lesend
 abrufbar ueber `/x/libreview-state`
 (`#libreview-state-v1`, `#sending=`, `#pending=first,last,count`, dann je Ueberspringen

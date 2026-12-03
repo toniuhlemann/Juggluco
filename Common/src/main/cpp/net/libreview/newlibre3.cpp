@@ -335,7 +335,8 @@ static int sendallcurrent(uint32_t nu,SensorGlucoseData *sens,char *buf,int *las
 	return 0;
 	}
 /* A skip covers a time window: from the start the user chose (normally the
- * moment of pausing) to the moment of resuming. Values in it never go to
+ * moment of pausing) to the end the user chose (normally the moment of
+ * resuming; an earlier end lets the values after it go). Values in it never go to
  * LibreView, also when the sensor delivers them only later: Libre 3 history
  * reaches the phone about 20 minutes after its time. Values before the window
  * stay queued and are sent. Every skip is a line of libreview-skips.csv in the
@@ -872,9 +873,9 @@ static bool reaches(SensorGlucoseData *sens,const uint32_t from) {
 	return false;
 	}
 //Additive only: a failure to write the file never stops the skip.
-static void logskip(SensorGlucoseData *sens,const uint32_t nu,const uint32_t from,const int count) {
+static void logskip(SensorGlucoseData *sens,const uint32_t nu,const uint32_t from,const uint32_t to,const int count) {
 	std::lock_guard<std::mutex> lock(skipmutex);
-	cachedwindows(sens).push_back({from,nu});
+	cachedwindows(sens).push_back({from,to});
 	pathconcat file(sens->getsensordir(),libreviewskipsname);
 	const int fd=open(file.data(),O_APPEND|O_CREAT|O_WRONLY,S_IRUSR|S_IWUSR);
 	if(fd<0)
@@ -885,31 +886,33 @@ static void logskip(SensorGlucoseData *sens,const uint32_t nu,const uint32_t fro
 		write(fd,header,sizeof(header)-1);
 		}
 	char line[64];
-	const int len=snprintf(line,sizeof(line),"%u,%u,%u,%d\n",nu,from,nu,count);
+	const int len=snprintf(line,sizeof(line),"%u,%u,%u,%d\n",nu,from,to,count);
 	if(len>0&&len<(int)sizeof(line))
 		write(fd,line,len);
 	close(fd);
 	}
-//skips the window [from,now] of every Libre 3 sensor that has or gets values in it
-static int skiplibre3window(uint32_t from) {
+//skips the window [from,to] of every Libre 3 sensor that has or gets values in it; to is at most now
+static int skiplibre3window(uint32_t from,uint32_t to) {
 	const uint32_t nu=time(nullptr);
-	if(from>nu)
-		from=nu;
+	if(to>nu)
+		to=nu;
+	if(from>to)
+		from=to;
 	int known=0;
 	const int lastsensor=sensors->last();
 	for(int i=libre3uploadstart(primarysensor::index());i<=lastsensor;i++) {
 		SensorGlucoseData *sens=sensors->getSensorData(i);
 		if(!hasupload3(sens)||!reaches(sens,from))
 			continue;
-		const int count=sensorbacklog(sens,from,nu).count; //known now, later ones are skipped as well
-		logskip(sens,nu,from,count);
+		const int count=sensorbacklog(sens,from,to).count; //known now, later ones are skipped as well
+		logskip(sens,nu,from,to,count);
 		known+=count;
 		auto *info=sens->getinfo();
-		const int polls=sens->pollcount(); //the current value from the pause goes as well
-		if(polls>info->libreviewScan)
+		const int polls=sens->pollcount(); //the current value goes as well when it lies in the window (window up to now)
+		if(polls>info->libreviewScan&&sens->beginpolls()[polls-1].gettime()<=to)
 			info->libreviewScan=polls;
 		}
-	LIBRELOGGER("skiplibre3window %u-%u: %d values known now\n",from,nu,known);
+	LIBRELOGGER("skiplibre3window %u-%u at %u: %d values known now\n",from,to,nu,known);
 	return known;
 	}
 #include "fromjava.h"
@@ -939,11 +942,11 @@ extern "C" JNIEXPORT jlongArray JNICALL fromjava(libreviewPending)(JNIEnv *env, 
 	env->SetLongArrayRegion(juit,0,uit.size(),uit.data());
 	return juit;
 	}
-//skips from the given time up to now, also the values the sensor delivers later
-extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipFrom)(JNIEnv *env, jclass cl,jlong from) {
+//skips from the given time up to to (0: up to now), also the values the sensor delivers later
+extern "C" JNIEXPORT jint JNICALL fromjava(libreviewSkipWindow)(JNIEnv *env, jclass cl,jlong from,jlong to) {
 	if(!sensors||from<=0)
 		return 0;
-	return skiplibre3window((uint32_t)from);
+	return skiplibre3window((uint32_t)from,to>0?(uint32_t)to:UINT32_MAX);
 	}
 //the newest value as LibreView would get it now: {time,mg/dL,kind} (kind as in shownvalue); null if none
 extern std::pair<const SensorGlucoseData *,int> getlaststream(const uint32_t nu);
